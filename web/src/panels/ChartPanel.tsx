@@ -42,7 +42,6 @@ import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert,
 import { toast } from '../lib/toasts';
 import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { canSplit, mergeLeft, mergeRight, splitProfile, toggleExpanded } from '../lib/tpo-edits';
 import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
 
@@ -1001,9 +1000,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => send({ t: 'tpo', id: sid, value: split() ?? '' }));
   createEffect(() => send({ t: 'tpoSettings', id: sid, value: serializeTpo(props.panel.tpoSettings) }));
   createEffect(() => send({ t: 'tpoEdits', id: sid, value: props.panel.tpoEdits ?? '' }));
-  const tpoEdit = (change: (raw: string, h: TpoHover) => string, h: TpoHover) => {
-    patchPanel(id, { tpoEdits: change(props.panel.tpoEdits ?? '', h) });
+  // The profile's own menu, loaded when one of its edits is picked: out of the page's first load.
+  const tpoEdit = (change: 'toggleExpanded' | 'mergeLeft' | 'mergeRight' | 'splitProfile', h: TpoHover) => {
     setMenu(null);
+    void import('../lib/tpo-edits').then((m) => patchPanel(id, { tpoEdits: m[change](props.panel.tpoEdits ?? '', h) }));
   };
   const tpoSet = (key: string, value: string) => patchPanel(id, { tpoSettings: withTpoValue(props.panel.tpoSettings, key, value) });
   const tpoOn = (key: string) => tpoValue(props.panel.tpoSettings, key) === '1';
@@ -2415,17 +2415,17 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 <Show when={m().tpo}>
                   {(h) => (
                     <>
-                      <button onClick={() => tpoEdit(toggleExpanded, h())}>
+                      <button onClick={() => tpoEdit('toggleExpanded', h())}>
                         {h().expanded ? tl('Collapse') : tl('Expand')}
                         <span class="dim">{h().expanded ? tl('back to its shape') : tl('a column a bracket')}</span>
                       </button>
-                      <button disabled={h().next === null} onClick={() => tpoEdit(mergeRight, h())}>
+                      <button disabled={h().next === null} onClick={() => tpoEdit('mergeRight', h())}>
                         {tl('Merge right')}<span class="dim">→|</span>
                       </button>
-                      <button disabled={h().prev === null} onClick={() => tpoEdit(mergeLeft, h())}>
+                      <button disabled={h().prev === null} onClick={() => tpoEdit('mergeLeft', h())}>
                         {tl('Merge left')}<span class="dim">|←</span>
                       </button>
-                      <button disabled={!canSplit(h())} onClick={() => tpoEdit(splitProfile, h())}>
+                      <button disabled={!h().merged && h().splitAt === null} onClick={() => tpoEdit('splitProfile', h())}>
                         {tl('Split profile')}<span class="dim">{h().merged ? tl('into its sessions') : h().splitAt !== null ? tl('at the pointer') : tl('expand it first')}</span>
                       </button>
                       <button classList={{ cur: tpoPrices() }} onClick={() => setTpoPrices((v) => !v)}>

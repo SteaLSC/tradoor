@@ -198,48 +198,14 @@ function askNotifications(): void {
   void Notification.requestPermission().catch(() => {});
 }
 
-let audio: AudioContext | null = null;
-/** Two short tones, as TradingView's default alert sound. */
-function chime(): void {
-  try {
-    audio ??= new AudioContext();
-    const ctx = audio;
-    for (const [at, freq] of [[0, 880], [0.18, 1175]] as const) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime + at);
-      gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.16);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(ctx.currentTime + at);
-      osc.stop(ctx.currentTime + at + 0.17);
-    }
-  } catch {
-    // No sound where the browser has none to give.
-  }
-}
-
 function announce(a: Alert, value: number, from: number | null): void {
   const title = titleOf(a);
   // Without the price it was set from, the price it came from says the way.
   const way = rose(a.condition, a.price, a.startPrice ?? from);
   const body = `${a.message ? `${a.message} · ` : ''}price ${formatPrice(value, digitsFor(a.market, value))}`;
   toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
-  chime();
-  // A notice from the system too when the page is out of sight.
-  if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-    try {
-      const n = new Notification(title, { body, tag: `tradoor-alert-${a.id}` });
-      n.onclick = () => {
-        window.focus();
-        openMarket(a.market);
-        n.close();
-      };
-    } catch {
-      // Some browsers allow notifications only from a service worker.
-    }
-  }
+  // The tones, and a notice from the system when the page is out of sight (lib/alert-ring).
+  void import('./alert-ring').then((m) => m.ring(a.id, title, body, () => openMarket(a.market)));
 }
 
 const last = new Map<string, number>();
