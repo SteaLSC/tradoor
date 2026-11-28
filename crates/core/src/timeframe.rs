@@ -121,27 +121,14 @@ impl Interval {
     }
 }
 
-/// A timeframe the chart can be read at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ChartTimeframe {
-    M1,
-    M5,
-    M15,
-    M30,
-    H1,
-    H2,
-    H4,
-    H6,
-    H12,
-    D1,
-    D2,
-    D3,
-    W1,
-    W2,
-    Mo1,
-    Mo3,
-    Mo6,
-    Mo12,
+/// A timeframe the chart can be read at: an exchange interval, `group` of its
+/// bars at a time. The built-in ones are the constants; a reader's own (7m, 3h,
+/// 5D…) is parsed from the same spelling, and only from lengths the stored
+/// history can fold into (see `parse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChartTimeframe {
+    interval: Interval,
+    group: u32,
 }
 
 /// Where a chart timeframe's candles come from: an exchange interval, and how
@@ -152,8 +139,33 @@ pub struct Source {
     pub group: u32,
 }
 
+const fn tf(interval: Interval, group: u32) -> ChartTimeframe {
+    ChartTimeframe { interval, group }
+}
+
+// `Mo1`: `M1` is the minute, and the names stayed when this was an enum.
+#[allow(non_upper_case_globals)]
 impl ChartTimeframe {
-    /// Shortest first — the order they are drawn in and the arrow keys step.
+    pub const M1: Self = tf(Interval::M1, 1);
+    pub const M5: Self = tf(Interval::M5, 1);
+    pub const M15: Self = tf(Interval::M15, 1);
+    pub const M30: Self = tf(Interval::M30, 1);
+    pub const H1: Self = tf(Interval::H1, 1);
+    pub const H2: Self = tf(Interval::H2, 1);
+    pub const H4: Self = tf(Interval::H4, 1);
+    pub const H6: Self = tf(Interval::H6, 1);
+    pub const H12: Self = tf(Interval::H12, 1);
+    pub const D1: Self = tf(Interval::D1, 1);
+    pub const D2: Self = tf(Interval::D1, 2);
+    pub const D3: Self = tf(Interval::D1, 3);
+    pub const W1: Self = tf(Interval::W1, 1);
+    pub const W2: Self = tf(Interval::W1, 2);
+    pub const Mo1: Self = tf(Interval::Mo1, 1);
+    pub const Mo3: Self = tf(Interval::Mo1, 3);
+    pub const Mo6: Self = tf(Interval::Mo1, 6);
+    pub const Mo12: Self = tf(Interval::Mo1, 12);
+
+    /// The built-in ones, shortest first.
     pub const ALL: [ChartTimeframe; 18] = [
         Self::M1, Self::M5, Self::M15, Self::M30,
         Self::H1, Self::H2, Self::H4, Self::H6, Self::H12,
@@ -162,95 +174,85 @@ impl ChartTimeframe {
         Self::Mo1, Self::Mo3, Self::Mo6, Self::Mo12,
     ];
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::M1 => "1m",
-            Self::M5 => "5m",
-            Self::M15 => "15m",
-            Self::M30 => "30m",
-            Self::H1 => "1h",
-            Self::H2 => "2h",
-            Self::H4 => "4h",
-            Self::H6 => "6h",
-            Self::H12 => "12h",
-            Self::D1 => "1d",
-            Self::D2 => "2d",
-            Self::D3 => "3d",
-            Self::W1 => "1w",
-            Self::W2 => "2w",
-            Self::Mo1 => "1M",
-            Self::Mo3 => "3M",
-            Self::Mo6 => "6M",
-            Self::Mo12 => "12M",
-        }
-    }
-
+    /// A count and a unit: `m` under 720 (a whole number of hours is spelt in
+    /// hours), `h` under 24 (a day is `d`), `d` up to 365, `w` up to 52, `M` up
+    /// to 24. Each is folded from the longest exchange interval that divides it,
+    /// so `45m` reads 15-minute bars, `8h` 4-hour ones. The one spelling each:
+    /// `web/src/lib/timeframes.ts` checks the same rules.
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tf| tf.as_str() == s)
+        let (&unit, digits) = s.as_bytes().split_last()?;
+        if digits.is_empty() || digits.len() > 3 || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let n = digits.iter().fold(0, |n, d| n * 10 + u32::from(d - b'0'));
+        use Interval::*;
+        let (family, unit_ms): (&[Interval], i64) = match unit {
+            b'm' if n < 720 && (n < 60 || n % 60 != 0) => (&[M30, M15, M5, M1], MINUTE),
+            b'h' if n < 24 => (&[H12, H6, H4, H2, H1], HOUR),
+            b'd' if n <= 365 => (&[D1], DAY),
+            b'w' if n <= 52 => (&[W1], WEEK),
+            b'M' if n <= 24 => (&[Mo1], 0),
+            _ => return None,
+        };
+        let len = i64::from(n) * unit_ms;
+        let interval = family.iter().copied().find(|i| i.ms().is_none_or(|ms| len % ms == 0))?;
+        Some(tf(interval, interval.ms().map_or(n, |ms| (len / ms) as u32)))
     }
 
-    /// TradingView's button spelling.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::D1 => "D",
-            Self::D2 => "2D",
-            Self::D3 => "3D",
-            Self::W1 => "W",
-            Self::W2 => "2W",
-            Self::Mo1 => "M",
-            other => other.as_str(),
+    /// The spelling `parse` reads: `7m`, `3h`, `1d`, `2w`, `3M`.
+    pub fn name(self) -> String {
+        let (count, unit) = match self.interval {
+            Interval::D1 => (self.group, 'd'),
+            Interval::W1 => (self.group, 'w'),
+            Interval::Mo1 => (self.group, 'M'),
+            fixed => {
+                let len = fixed.ms().expect("fixed interval") * i64::from(self.group);
+                if len % HOUR == 0 { ((len / HOUR) as u32, 'h') } else { ((len / MINUTE) as u32, 'm') }
+            }
+        };
+        let mut out = String::new();
+        for p in [100, 10, 1] {
+            if count >= p || p == 1 {
+                out.push(char::from(b'0' + (count / p % 10) as u8));
+            }
         }
+        out.push(unit);
+        out
     }
 
     pub fn source(self) -> Source {
-        let (interval, group) = match self {
-            Self::M1 => (Interval::M1, 1),
-            Self::M5 => (Interval::M5, 1),
-            Self::M15 => (Interval::M15, 1),
-            Self::M30 => (Interval::M30, 1),
-            Self::H1 => (Interval::H1, 1),
-            Self::H2 => (Interval::H2, 1),
-            Self::H4 => (Interval::H4, 1),
-            Self::H6 => (Interval::H6, 1),
-            Self::H12 => (Interval::H12, 1),
-            Self::D1 => (Interval::D1, 1),
-            Self::D2 => (Interval::D1, 2),
-            Self::D3 => (Interval::D1, 3),
-            Self::W1 => (Interval::W1, 1),
-            Self::W2 => (Interval::W1, 2),
-            Self::Mo1 => (Interval::Mo1, 1),
-            Self::Mo3 => (Interval::Mo1, 3),
-            Self::Mo6 => (Interval::Mo1, 6),
-            Self::Mo12 => (Interval::Mo1, 12),
-        };
-        Source { interval, group }
+        Source { interval: self.interval, group: self.group }
+    }
+
+    /// About how long a bar lasts, a month as thirty days.
+    pub fn approx_ms(self) -> i64 {
+        self.interval.ms().unwrap_or(30 * DAY) * i64::from(self.group)
     }
 
     /// The kline stream that carries this timeframe's forming bar: its own, or
     /// for a folded one — the exchange publishes nothing shaped like it — the
     /// days its history is kept at, combined into the bar as they stream.
     pub fn live_interval(self) -> Interval {
-        let source = self.source();
-        if source.group == 1 { source.interval } else { self.history_base() }
+        if self.group == 1 { self.interval } else { self.history_base() }
     }
 
     /// The resolution stored history is kept at for this timeframe. Everything
     /// else is folded from it, so a week built from stored days lands on the same
     /// Monday boundary as the exchange's own weekly kline.
     pub fn history_base(self) -> Interval {
-        match self {
-            Self::M1 | Self::M5 | Self::M15 | Self::M30 => Interval::M1,
-            Self::H1 | Self::H2 | Self::H4 | Self::H6 | Self::H12 => Interval::H1,
+        match self.interval {
+            Interval::M1 | Interval::M5 | Interval::M15 | Interval::M30 => Interval::M1,
+            Interval::H1 | Interval::H2 | Interval::H4 | Interval::H6 | Interval::H12 => Interval::H1,
             _ => Interval::D1,
         }
     }
 
     /// The start of the period `ts` belongs to. Anchored to the calendar, never to
-    /// the data: a 2-day bar must not shift when the window scrolls.
+    /// the data: a 2-day bar must not shift when the window scrolls. A bar shorter
+    /// than a day starts over at each UTC midnight, so a 7m day ends on a 5m bar.
     pub fn align(self, ts: i64) -> i64 {
-        let Source { interval, group } = self.source();
-        let group = i64::from(group);
-        match interval {
+        let group = i64::from(self.group);
+        match self.interval {
             Interval::Mo1 => {
                 let c = civil(ts);
                 let months = c.year * 12 + i64::from(c.month0);
@@ -263,23 +265,39 @@ impl ChartTimeframe {
             }
             fixed => {
                 let ms = fixed.ms().expect("fixed interval") * group;
-                ts.div_euclid(ms) * ms
+                let from = if ms < DAY { ts.div_euclid(DAY) * DAY } else { 0 };
+                from + (ts - from).div_euclid(ms) * ms
             }
         }
     }
 
     /// The instant a period stops accepting trades — the next period's start.
     pub fn end(self, open_time: i64) -> i64 {
-        let Source { interval, group } = self.source();
-        let group = i64::from(group);
-        match interval {
+        let group = i64::from(self.group);
+        match self.interval {
             Interval::Mo1 => {
                 let c = civil(open_time);
                 utc(c.year, i64::from(c.month0) + group, 1)
             }
             Interval::W1 => open_time + group * WEEK,
-            fixed => open_time + fixed.ms().expect("fixed interval") * group,
+            fixed => {
+                let ms = fixed.ms().expect("fixed interval") * group;
+                if ms < DAY { (open_time + ms).min(open_time.div_euclid(DAY) * DAY + DAY) } else { open_time + ms }
+            }
         }
+    }
+}
+
+impl PartialOrd for ChartTimeframe {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Shorter first; 7D before W, which lasts as long.
+impl Ord for ChartTimeframe {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        (self.approx_ms(), self.interval).cmp(&(other.approx_ms(), other.interval))
     }
 }
 
@@ -424,6 +442,74 @@ mod tests {
         assert_eq!(ChartTimeframe::W1.live_interval(), Interval::W1);
         assert_eq!(ChartTimeframe::W2.live_interval(), Interval::D1, "built from the days its history is kept at, not from weeks");
         assert_eq!(ChartTimeframe::Mo3.live_interval(), Interval::D1);
+    }
+
+    #[test]
+    fn the_built_in_ones_read_back_from_their_names() {
+        for tf in ChartTimeframe::ALL {
+            assert_eq!(ChartTimeframe::parse(&tf.name()), Some(tf), "{}", tf.name());
+        }
+        assert!(ChartTimeframe::ALL.windows(2).all(|w| w[0] < w[1]), "shortest first");
+    }
+
+    #[test]
+    fn a_readers_own_is_folded_from_the_longest_interval_that_divides_it() {
+        let src = |s: &str| ChartTimeframe::parse(s).map(|tf| (tf.source().interval, tf.source().group));
+        assert_eq!(src("7m"), Some((Interval::M1, 7)));
+        assert_eq!(src("10m"), Some((Interval::M5, 2)));
+        assert_eq!(src("45m"), Some((Interval::M15, 3)));
+        assert_eq!(src("90m"), Some((Interval::M30, 3)));
+        assert_eq!(src("3h"), Some((Interval::H1, 3)));
+        assert_eq!(src("8h"), Some((Interval::H4, 2)));
+        assert_eq!(src("5d"), Some((Interval::D1, 5)));
+        assert_eq!(src("3w"), Some((Interval::W1, 3)));
+        assert_eq!(src("2M"), Some((Interval::Mo1, 2)));
+        assert_eq!(ChartTimeframe::parse("2h"), Some(ChartTimeframe::H2), "the built-in, not one of hours");
+        assert_eq!(ChartTimeframe::parse("12M"), Some(ChartTimeframe::Mo12));
+        for s in ["90m", "7m", "690m", "23h", "18M", "365d", "52w", "24M", "105m"] {
+            assert_eq!(ChartTimeframe::parse(s).map(ChartTimeframe::name).as_deref(), Some(s));
+        }
+    }
+
+    #[test]
+    fn lengths_spelt_another_way_or_out_of_reach_are_refused() {
+        for s in ["", "m", "0m", "07m", "60m", "120m", "721m", "24h", "48h", "366d", "53w", "25M", "1000m", "7x", "7 m", "-7m", "1.5h", "7é"] {
+            assert_eq!(ChartTimeframe::parse(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_bar_shorter_than_a_day_starts_over_at_midnight() {
+        let m7 = ChartTimeframe::parse("7m").unwrap();
+        // 1440 = 205 × 7 + 5: the day's last bar is five minutes long.
+        assert_eq!(m7.align(t("2026-09-12T23:58:00Z")), t("2026-09-12T23:55:00Z"));
+        assert_eq!(m7.end(t("2026-09-12T23:55:00Z")), t("2026-09-13"));
+        assert_eq!(m7.align(t("2026-09-13T00:06:59Z")), t("2026-09-13"));
+        assert_eq!(m7.align(t("2026-09-13T00:07:00Z")), t("2026-09-13T00:07:00Z"));
+        let h5 = ChartTimeframe::parse("5h").unwrap();
+        assert_eq!(h5.align(t("2026-09-13T21:00Z")), t("2026-09-13T20:00Z"));
+        assert_eq!(h5.end(t("2026-09-13T20:00Z")), t("2026-09-14"));
+        let d5 = ChartTimeframe::parse("5d").unwrap();
+        assert_eq!(d5.end(d5.align(t("2026-09-13"))) - d5.align(t("2026-09-13")), 5 * DAY);
+    }
+
+    #[test]
+    fn a_readers_own_folds_from_its_source() {
+        let m7 = ChartTimeframe::parse("7m").unwrap();
+        let bars: Vec<Candle> = (0..20)
+            .map(|i| Candle { open_time: t("2026-09-13") + i * MINUTE, open: 1.0, high: 1.0 + i as f64, low: 1.0, close: 1.0, volume: 1.0, quote_volume: None, taker_buy: None })
+            .collect();
+        let out = fold(&bars, m7, t("2026-09-14"));
+        assert_eq!(out.iter().map(|c| (c.open_time - t("2026-09-13")) / MINUTE).collect::<Vec<_>>(), [0, 7, 14]);
+        assert_eq!(out.iter().map(|c| c.volume).collect::<Vec<_>>(), [7.0, 7.0, 6.0]);
+        assert_eq!(out[1].high, 14.0);
+    }
+
+    #[test]
+    fn seven_days_come_before_the_week_they_last_as_long_as() {
+        let d7 = ChartTimeframe::parse("7d").unwrap();
+        assert!(ChartTimeframe::D3 < d7 && d7 < ChartTimeframe::W1);
+        assert!(ChartTimeframe::parse("90m").unwrap() > ChartTimeframe::H1);
     }
 
     #[test]

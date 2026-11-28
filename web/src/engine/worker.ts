@@ -938,7 +938,9 @@ class Slot {
     const feed = (this.feed ??= new LiveFeedEngine(this.timeframe));
     // A bar of several days streams them, and an exchange without this length
     // a shorter one: either is combined here into the chart's bar.
-    const streamed = marketInterval(this.market, ref.venue, tf.live);
+    // A folded bar streams the length its history is held at: a 45m one read
+    // from 15m bars hears the forming 15m bar whole, not the last minute of it.
+    const streamed = tf.group > 1 && this.series ? this.series.interval : marketInterval(this.market, ref.venue, tf.live);
     const combine = streamed !== tf.live || tf.group > 1 ? combiner(this.timeframe, this.series?.cols ?? emptyCols()) : null;
     const listener: StreamListener = {
       message: (m: StreamMsg) => {

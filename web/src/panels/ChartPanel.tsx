@@ -40,9 +40,9 @@ import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
-import { TIMEFRAMES, tfLabel, tfMs, tfName } from '../lib/timeframes';
+import { tfLabel, tfMs, tfName } from '../lib/timeframes';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleFavoriteTimeframe, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, setPanelTimeframe, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
@@ -54,6 +54,7 @@ const ChartMark = lazy(() => import('../components/ChartMark').then((m) => ({ de
 const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m) => ({ default: m.DrawingToolbar })));
 const LayersPanel = lazy(() => import('../components/LayersPanel').then((m) => ({ default: m.LayersPanel })));
 const DrawingSheet = lazy(() => import('../components/DrawingSheet').then((m) => ({ default: m.DrawingSheet })));
+const TimeframeMenu = lazy(() => import('../components/TimeframeMenu').then((m) => ({ default: m.TimeframeMenu })));
 const StrategyTester = lazy(() => import('../components/StrategyTester').then((m) => ({ default: m.StrategyTester })));
 
 
@@ -1937,45 +1938,16 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
 
       <Show when={tfMenu()} keyed>
         {(left) => (
-          <div class="menu tf-menu" classList={{ up: mobile() }} ref={fitMenu} style={mobile() ? { left: `${left}px`, bottom: '40px' } : { left: `${left}px`, top: '25px' }} onPointerDown={(e) => e.stopPropagation()}>
-            <For each={[0, 1, 2, 3, 4]}>
-              {(group) => (
-                <div class="group">
-                  <For each={TIMEFRAMES.filter((t) => t.group === group)}>
-                    {(t) => {
-                      const favorite = () => doc.timeframes.includes(t.value);
-                      return (
-                        <span class="tf-pick">
-                          <button
-                            class="num"
-                            classList={{ cur: t.value === timeframe() }}
-                            data-tip={t.live ? t.name : tlf('{0} — folded from shorter bars; closed bars only', t.name)}
-                            onClick={() => {
-                              setPanelTimeframe(id, t.value);
-                              setTfMenu(null);
-                            }}
-                          >
-                            {tl(t.label)}
-                          </button>
-                          {/* A favourite is a button in the chart's bar; the menu stays open to star more. */}
-                          <button
-                            class="fav"
-                            classList={{ on: favorite() }}
-                            aria-pressed={favorite()}
-                            aria-label={tlf('Favourite: {0}', t.name)}
-                            data-tip={favorite() ? 'In the bar — click to take it out' : 'Add to the bar'}
-                            onClick={() => toggleFavoriteTimeframe(t.value)}
-                          >
-                            <Icon name="star" size={9} stroke={2} fill={favorite()} />
-                          </button>
-                        </span>
-                      );
-                    }}
-                  </For>
-                </div>
-              )}
-            </For>
-          </div>
+          <TimeframeMenu
+            current={timeframe()}
+            up={mobile()}
+            left={left}
+            fit={fitMenu}
+            onPick={(tf) => {
+              setPanelTimeframe(id, tf);
+              setTfMenu(null);
+            }}
+          />
         )}
       </Show>
 

@@ -11,7 +11,7 @@ import { readStyles, type StudyStyles } from '../lib/study-style';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
 const isSectionItem = (v: unknown): v is string => typeof v === 'string' && isSection(v) && v.length > 1 && v.length <= SECTION_NAME_MAX + 1;
-import { FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
+import { allTimeframes, FAVORITE_TIMEFRAMES, isTimeframe, TIMEFRAMES, tfLonger, tfMs } from '../lib/timeframes';
 
 /** What a new panel can be. `tpo` is a preset: a chart drawn as TPO profiles. */
 export type PanelType = 'chart' | 'watchlist' | 'tpo' | 'values' | 'liquidations' | 'flow' | 'signals' | 'alerts' | 'dom' | 'tape' | 'econ' | 'trade' | 'positions';
@@ -48,6 +48,13 @@ export const TPO_SPLITS: readonly { value: string; label: string; session?: true
   { value: 'intraday', label: 'Intraday', session: true },
   { value: 'custom', label: 'Custom', session: true },
 ];
+
+/** How many timeframes of their own a reader keeps. */
+export const MAX_CUSTOM_TIMEFRAMES = 24;
+
+/** The reader's own from a stored list: valid, not built in, once each, shortest first. */
+export const customTimeframesOf = (list: readonly unknown[]): string[] =>
+  allTimeframes(list as string[]).filter((tf) => list.includes(tf) && !TIMEFRAMES.some((t) => t.value === tf)).slice(0, MAX_CUSTOM_TIMEFRAMES);
 
 /** Whether a chart of `timeframe` bars can stack them into `period` profiles. */
 export function tpoFits(period: string, timeframe: string): boolean {
@@ -255,6 +262,8 @@ export interface WorkspaceDoc {
   theme: Record<string, string>;
   /** The timeframes a chart's bar shows as buttons, shortest first; the rest are in its menu. */
   timeframes: string[];
+  /** The reader's own timeframes (7m, 3h, 5d…), shortest first, listed in the menu with the built-in ones. */
+  customTimeframes: string[];
   sync: SyncState;
   /** Each chart's timeframe is its own, link or no link; stored documents from before read their group's once. */
   ownTimeframes: true;
@@ -374,6 +383,7 @@ export function defaultWorkspace(): WorkspaceDoc {
     links,
     theme: {},
     timeframes: [...FAVORITE_TIMEFRAMES],
+    customTimeframes: [],
     sync: { symbol: false, interval: false, crosshair: false, time: false },
     ownTimeframes: true,
     studyDefaults: {},
@@ -520,10 +530,11 @@ export function validate(raw: unknown): WorkspaceDoc | null {
   if (isObj(raw.theme)) for (const [k, v] of Object.entries(raw.theme)) if (typeof v === 'string' && v.length <= 40) theme[k] = v;
   const savedAt = Number(raw.savedAt);
   // Kept in the list's own order; a layout from before favourites has the usual ones.
-  const timeframes = Array.isArray(raw.timeframes) ? TIMEFRAMES.map((t) => t.value).filter((tf) => (raw.timeframes as unknown[]).includes(tf)) : [...FAVORITE_TIMEFRAMES];
+  const customTimeframes = Array.isArray(raw.customTimeframes) ? customTimeframesOf(raw.customTimeframes) : [];
+  const timeframes = Array.isArray(raw.timeframes) ? allTimeframes(customTimeframes).filter((tf) => (raw.timeframes as unknown[]).includes(tf)) : [...FAVORITE_TIMEFRAMES];
   const on = (key: keyof SyncState): boolean => isObj(raw.sync) && raw.sync[key] === true;
   const sync = { symbol: on('symbol'), interval: on('interval'), crosshair: on('crosshair'), time: on('time') };
-  return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {} };
+  return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, customTimeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {} };
 }
 
 // ---------------------------------------------------------------- the tree

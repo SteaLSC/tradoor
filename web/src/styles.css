@@ -263,6 +263,11 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .menu .group button.fav { padding: 2px 5px 2px 1px; color: var(--muted); opacity: 0.45; }
 .menu .group button.fav:hover { background: none; color: var(--warn); opacity: 1; }
 .menu .group button.fav.on { color: var(--warn); opacity: 1; }
+.menu .group button.fav.drop { padding-left: 0; }
+.menu .group button.fav.drop:hover { color: var(--bear); }
+.menu .tf-add { align-items: center; gap: 4px; padding: 5px 6px; }
+.menu .tf-add input { width: 64px; }
+.menu .tf-add .why { flex-basis: 100%; color: var(--warn); font-size: 11px; }
 /* A finger needs more than a mouse: the timeframes and their stars, larger to touch. */
 @media (pointer: coarse) { .menu .group button { padding: 7px 8px; } .menu .group .tf-pick button.num { padding-right: 3px; } .menu .group button.fav { padding: 7px 9px 7px 3px; } }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 2px 0; }

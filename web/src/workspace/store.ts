@@ -10,7 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { identity } from '../lib/owner';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { defaultWorkspace, panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
-import { TIMEFRAMES } from '../lib/timeframes';
+import { allTimeframes } from '../lib/timeframes';
 
 const LOCAL_KEY = 'workspace';
 /** Whose the local copy is, written beside it. */
@@ -193,7 +193,7 @@ export function setPanelTimeframe(id: string, timeframe: string): void {
 export function toggleFavoriteTimeframe(timeframe: string): void {
   update((d) => {
     const on = d.timeframes.includes(timeframe);
-    d.timeframes = TIMEFRAMES.map((t) => t.value).filter((tf) => (tf === timeframe ? !on : d.timeframes.includes(tf)));
+    d.timeframes = allTimeframes(d.customTimeframes).filter((tf) => (tf === timeframe ? !on : d.timeframes.includes(tf)));
   });
 }
 

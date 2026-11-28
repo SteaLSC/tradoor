@@ -15,7 +15,7 @@ import { useDismiss } from '../lib/dismiss';
 import { Icon } from '../lib/icons';
 import { tabTitle } from '../lib/tab-title';
 import { CHART_THEME, FONT_BOLD, FONT_PX, SCHEME, TEXT_SCALE, UI_THEME } from '../lib/theme';
-import { stepTimeframe, TIMEFRAMES } from '../lib/timeframes';
+import { allTimeframes, stepTimeframe, tfLabel, tfName } from '../lib/timeframes';
 import { loadMarks } from '../lib/exchanges';
 import { showAlertsPanel, startAlerts, unread } from '../lib/alerts';
 import { Toasts } from '../components/Toasts';
@@ -95,7 +95,7 @@ function commands(): Command[] {
   const list: Command[] = [];
   if (focus && focus.type !== 'watchlist') {
     list.push({ group: 'Panel', label: 'Change symbol…', hint: 'a–z', run: () => setOverlay({ kind: 'symbol', panelId: focus.id, initial: '' }) });
-    for (const tf of TIMEFRAMES) list.push({ group: 'Timeframe', label: tf.name, hint: tf.label, run: () => setPanelTimeframe(focus.id, tf.value) });
+    for (const tf of allTimeframes(doc.customTimeframes)) list.push({ group: 'Timeframe', label: tfName(tf), hint: tfLabel(tf), run: () => setPanelTimeframe(focus.id, tf) });
   }
   if (focus?.type === 'chart') {
     const chart = focus;
@@ -251,7 +251,7 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   if (panel.type !== 'watchlist' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     e.preventDefault();
-    setPanelTimeframe(panel.id, stepTimeframe(timeframeOf(panel), e.key === 'ArrowLeft' ? -1 : 1));
+    setPanelTimeframe(panel.id, stepTimeframe(timeframeOf(panel), e.key === 'ArrowLeft' ? -1 : 1, allTimeframes(doc.customTimeframes)));
     return;
   }
   // Letters only: typing a ticker opens the search with that letter already in it.

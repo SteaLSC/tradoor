@@ -4,6 +4,7 @@
 use crate::indicators::profile::{profile_by_session, session_start_back, ProfileBasis, ProfileOptions};
 use crate::indicators::{cross_over, cross_under, ema, Series};
 use crate::{Candle, ChartTimeframe, Interval};
+use crate::time::{DAY, WEEK};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cross {
@@ -39,7 +40,7 @@ pub fn engine_series_with(candles: &[Candle], (fast, slow, long): (usize, usize,
     EngineSeries { ema200: ema(&close, long), ema12, ema25, crosses }
 }
 
-/// Which session a timeframe's profile describes, and which candles build it.
+/// Which session a timeframe's profile describes (a 1d, 1w or 1M one), and which candles build it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProfileSpec {
     pub session: ChartTimeframe,
@@ -50,13 +51,15 @@ pub struct ProfileSpec {
 /// WEEK from dailies, weekly ones the prior MONTH from dailies — the same ladder
 /// the rules engine used. Monthly and up have no session above them.
 pub fn profile_spec_for(tf: ChartTimeframe) -> Option<ProfileSpec> {
-    use ChartTimeframe::*;
-    match tf {
-        M1 | M5 | M15 | M30 | H1 | H2 | H4 | H6 | H12 => Some(ProfileSpec { session: D1, from: Interval::H1 }),
-        D1 | D2 | D3 => Some(ProfileSpec { session: W1, from: Interval::D1 }),
-        W1 | W2 => Some(ProfileSpec { session: Mo1, from: Interval::D1 }),
-        Mo1 | Mo3 | Mo6 | Mo12 => None,
-    }
+    let len = tf.approx_ms();
+    let (session, from) = match len {
+        _ if len < DAY => (ChartTimeframe::D1, Interval::H1),
+        _ if len < WEEK => (ChartTimeframe::W1, Interval::D1),
+        // A 2W bar fits in a month; a 4W one is near enough a month itself.
+        _ if len < 28 * DAY => (ChartTimeframe::Mo1, Interval::D1),
+        _ => return None,
+    };
+    Some(ProfileSpec { session, from })
 }
 
 /// A week holds 5–7 daily bars and a holiday week 4; the rules asked for 4.

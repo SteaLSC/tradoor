@@ -728,34 +728,14 @@ pub fn fold_candles(tf: &str, time: &[f64], open: &[f64], high: &[f64], low: &[f
     Ok(columns(&fold(&with_taker(candles(time, open, high, low, close, volume), buy), timeframe(tf)?, now as i64)))
 }
 
-#[wasm_bindgen]
-pub fn timeframes() -> Array {
-    ChartTimeframe::ALL
-        .iter()
-        .map(|tf| {
-            let o = obj();
-            set(&o, "value", tf.as_str());
-            set(&o, "label", tf.label());
-            set(&o, "group", match tf.source().interval {
-                Interval::M1 | Interval::M5 | Interval::M15 | Interval::M30 => 0,
-                Interval::H1 | Interval::H2 | Interval::H4 | Interval::H6 | Interval::H12 => 1,
-                Interval::D1 => 2,
-                Interval::W1 => 3,
-                Interval::Mo1 => 4,
-            });
-            JsValue::from(o)
-        })
-        .collect()
-}
-
 /// Where a timeframe's bars come from: `{interval, group, base, live, barMs, baseMs}`.
 #[wasm_bindgen]
-pub fn timeframe_info(tf: &str) -> Result<Object, JsValue> {
-    let tf = timeframe(tf)?;
+pub fn timeframe_info(name: &str) -> Result<Object, JsValue> {
+    let tf = timeframe(name)?;
     let source = tf.source();
     let approx = |i: Interval| i.ms().unwrap_or(30 * tradoor_core::time::DAY) as f64;
     let o = obj();
-    set(&o, "timeframe", tf.as_str());
+    set(&o, "timeframe", name);
     set(&o, "interval", source.interval.as_str());
     set(&o, "group", source.group);
     set(&o, "base", tf.history_base().as_str());
@@ -842,7 +822,7 @@ pub fn profile_spec(tf: &str) -> Result<JsValue, JsValue> {
         None => JsValue::NULL,
         Some(spec) => {
             let o = obj();
-            set(&o, "session", spec.session.as_str());
+            set(&o, "session", spec.session.source().interval.as_str());
             set(&o, "from", spec.from.as_str());
             o.into()
         }
@@ -892,7 +872,7 @@ pub fn indicator_values(
             let source = candles(src_time, src_open, src_high, src_low, src_close, src_volume);
             let overlay = profile_overlay(&bars, &source, spec, basis);
             let p = obj();
-            set(&p, "session", spec.session.as_str());
+            set(&p, "session", spec.session.source().interval.as_str());
             set(&p, "from", spec.from.as_str());
             set(&p, "basis", basis.as_str());
             set(&p, "vah", at(&overlay.vah));

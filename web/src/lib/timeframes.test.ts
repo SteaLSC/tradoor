@@ -1,0 +1,55 @@
+/// <reference lib="deno.ns" />
+import { assertEquals } from 'jsr:@std/assert@1';
+import { allTimeframes, isTimeframe, stepTimeframe, TIMEFRAMES, tfCompare, tfGroup, tfLabel, tfName } from './timeframes.ts';
+import { timeframeError } from './timeframe-input.ts';
+
+Deno.test('the built-in timeframes are timeframes, shortest first', () => {
+  for (const t of TIMEFRAMES) assertEquals(isTimeframe(t.value), true, t.value);
+  const values = TIMEFRAMES.map((t) => t.value);
+  assertEquals([...values].sort(tfCompare), values);
+});
+
+Deno.test("a reader's own is a count and a unit the history folds into", () => {
+  for (const tf of ['7m', '10m', '45m', '90m', '719m', '3h', '23h', '5d', '365d', '3w', '52w', '18M', '24M']) assertEquals(isTimeframe(tf), true, tf);
+  for (const tf of ['', 'm', '0m', '07m', '60m', '120m', '720m', '24h', '366d', '53w', '25M', '1000m', '7x', '7 m', '-7m', '1.5h', 7, null]) assertEquals(isTimeframe(tf), false, String(tf));
+});
+
+Deno.test('a length the engine cannot fold says why', () => {
+  assertEquals(timeframeError(7, 'm'), null);
+  assertEquals(timeframeError(0, 'm'), 'A whole number, 1 or more');
+  assertEquals(timeframeError(2.5, 'h'), 'A whole number, 1 or more');
+  assertEquals(timeframeError(24, 'h'), 'Up to 23 hours');
+  assertEquals(timeframeError(120, 'm'), '2h: whole hours go in hours');
+  assertEquals(timeframeError(25, 'M'), 'Up to 24 months');
+  assertEquals(timeframeError(3, 'y'), 'Pick a unit');
+});
+
+Deno.test("a reader's own is labelled and named like the built-in ones", () => {
+  assertEquals([tfLabel('7m'), tfLabel('3h'), tfLabel('5d'), tfLabel('3w'), tfLabel('18M'), tfLabel('1d')], ['7m', '3h', '5D', '3W', '18M', 'D']);
+  assertEquals([tfName('7m'), tfName('1h'), tfName('18M')], ['7 minutes', '1 hour', '18 months']);
+  assertEquals([tfGroup('45m'), tfGroup('3h'), tfGroup('5d'), tfGroup('3w'), tfGroup('18M')], [0, 1, 2, 3, 4]);
+});
+
+Deno.test("the reader's own sit among the built-in ones by length", () => {
+  const all = allTimeframes(['7d', '90m', '7m', 'junk', '1h']);
+  assertEquals(all.slice(0, 3), ['1m', '5m', '7m']);
+  assertEquals(all.slice(all.indexOf('1h'), all.indexOf('1h') + 3), ['1h', '90m', '2h']);
+  assertEquals(all.slice(all.indexOf('3d'), all.indexOf('3d') + 3), ['3d', '7d', '1w'], '7D before W');
+  assertEquals(all.includes('junk'), false);
+  assertEquals(all.filter((t) => t === '1h').length, 1);
+});
+
+Deno.test('the arrow keys step through them all, and out of one taken away', () => {
+  const list = allTimeframes(['7m']);
+  assertEquals(stepTimeframe('5m', 1, list), '7m');
+  assertEquals(stepTimeframe('7m', 1, list), '15m');
+  assertEquals(stepTimeframe('1m', -1, list), '1m');
+  assertEquals(stepTimeframe('45m', 1), '1h', 'from where it would stand');
+  assertEquals(stepTimeframe('45m', -1), '30m');
+});
+
+Deno.test('the built-in ones keep their spelling', () => {
+  assertEquals(TIMEFRAMES.map((t) => t.label).join(' '), '1m 5m 15m 30m 1h 2h 4h 6h 12h D 2D 3D W 2W M 3M 6M 12M');
+  assertEquals(TIMEFRAMES.filter((t) => !t.live).map((t) => t.value), ['2d', '3d', '2w', '3M', '6M', '12M']);
+  assertEquals([tfName('1d'), tfName('1w'), tfName('1M'), tfName('5m'), tfName('12M')], ['Daily', 'Weekly', 'Monthly', '5 minutes', '12 months']);
+});
