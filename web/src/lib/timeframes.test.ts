@@ -10,17 +10,19 @@ Deno.test('the built-in timeframes are timeframes, shortest first', () => {
 });
 
 Deno.test("a reader's own is a count and a unit the history folds into", () => {
-  for (const tf of ['7m', '10m', '45m', '90m', '719m', '3h', '23h', '5d', '365d', '3w', '52w', '18M', '24M']) assertEquals(isTimeframe(tf), true, tf);
-  for (const tf of ['', 'm', '0m', '07m', '60m', '120m', '720m', '24h', '366d', '53w', '25M', '1000m', '7x', '7 m', '-7m', '1.5h', 7, null]) assertEquals(isTimeframe(tf), false, String(tf));
+  for (const tf of ['7m', '10m', '45m', '90m', '719m', '1000m', '3h', '23h', '36h', '5d', '365d', '500d', '3w', '52w', '18M', '24M', '36M', '999999M']) assertEquals(isTimeframe(tf), true, tf);
+  for (const tf of ['', 'm', '0m', '07m', '60m', '120m', '720m', '1440m', '24h', '48h', '1000000M', '7x', '7 m', '-7m', '1.5h', 7, null]) assertEquals(isTimeframe(tf), false, String(tf));
 });
 
 Deno.test('a length the engine cannot fold says why', () => {
   assertEquals(timeframeError(7, 'm'), null);
   assertEquals(timeframeError(0, 'm'), 'A whole number, 1 or more');
   assertEquals(timeframeError(2.5, 'h'), 'A whole number, 1 or more');
-  assertEquals(timeframeError(24, 'h'), 'Up to 23 hours');
+  assertEquals(timeframeError(48, 'h'), '2D: whole days go in days');
+  assertEquals(timeframeError(36, 'h'), null);
   assertEquals(timeframeError(120, 'm'), '2h: whole hours go in hours');
-  assertEquals(timeframeError(25, 'M'), 'Up to 24 months');
+  assertEquals(timeframeError(36, 'M'), null);
+  assertEquals(timeframeError(1_000_000, 'M'), 'Up to 999,999');
   assertEquals(timeframeError(3, 'y'), 'Pick a unit');
 });
 

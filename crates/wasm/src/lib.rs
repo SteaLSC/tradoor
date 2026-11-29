@@ -30,7 +30,7 @@ pub fn start() {
 }
 
 fn timeframe(tf: &str) -> Result<ChartTimeframe, JsValue> {
-    ChartTimeframe::parse(tf).ok_or_else(|| JsValue::from_str(&format!("unknown timeframe: {tf}")))
+    ChartTimeframe::parse(tf).ok_or_else(|| JsValue::from_str("unknown timeframe"))
 }
 
 /// A drawing's style: a flat object of strings (numbers and booleans are read too).

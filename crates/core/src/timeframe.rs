@@ -174,24 +174,25 @@ impl ChartTimeframe {
         Self::Mo1, Self::Mo3, Self::Mo6, Self::Mo12,
     ];
 
-    /// A count and a unit: `m` under 720 (a whole number of hours is spelt in
-    /// hours), `h` under 24 (a day is `d`), `d` up to 365, `w` up to 52, `M` up
-    /// to 24. Each is folded from the longest exchange interval that divides it,
-    /// so `45m` reads 15-minute bars, `8h` 4-hour ones. The one spelling each:
-    /// `web/src/lib/timeframes.ts` checks the same rules.
+    /// A count, 1 to 999,999, and a unit: `m`, `h`, `d`, `w` or `M`. A whole
+    /// number of hours is spelt in hours and of days in days, so each length
+    /// has one spelling. Each is folded from the longest exchange interval that
+    /// divides it, so `45m` reads 15-minute bars, `8h` 4-hour ones. A bar of a
+    /// day or more counts from the epoch, weeks from a Monday, months from the
+    /// year 0. `web/src/lib/timeframes.ts` checks the same rules.
     pub fn parse(s: &str) -> Option<Self> {
         let (&unit, digits) = s.as_bytes().split_last()?;
-        if digits.is_empty() || digits.len() > 3 || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
+        if digits.is_empty() || digits.len() > 6 || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
             return None;
         }
         let n = digits.iter().fold(0, |n, d| n * 10 + u32::from(d - b'0'));
         use Interval::*;
         let (family, unit_ms): (&[Interval], i64) = match unit {
-            b'm' if n < 720 && (n < 60 || n % 60 != 0) => (&[M30, M15, M5, M1], MINUTE),
-            b'h' if n < 24 => (&[H12, H6, H4, H2, H1], HOUR),
-            b'd' if n <= 365 => (&[D1], DAY),
-            b'w' if n <= 52 => (&[W1], WEEK),
-            b'M' if n <= 24 => (&[Mo1], 0),
+            b'm' if n % 60 != 0 => (&[M30, M15, M5, M1], MINUTE),
+            b'h' if n % 24 != 0 => (&[H12, H6, H4, H2, H1], HOUR),
+            b'd' => (&[D1], DAY),
+            b'w' => (&[W1], WEEK),
+            b'M' => (&[Mo1], 0),
             _ => return None,
         };
         let len = i64::from(n) * unit_ms;
@@ -210,14 +211,13 @@ impl ChartTimeframe {
                 if len % HOUR == 0 { ((len / HOUR) as u32, 'h') } else { ((len / MINUTE) as u32, 'm') }
             }
         };
-        let mut out = String::new();
-        for p in [100, 10, 1] {
-            if count >= p || p == 1 {
-                out.push(char::from(b'0' + (count / p % 10) as u8));
-            }
+        let mut out = vec![unit];
+        let mut rest = count;
+        while rest > 0 {
+            out.push(char::from(b'0' + (rest % 10) as u8));
+            rest /= 10;
         }
-        out.push(unit);
-        out
+        out.iter().rev().collect()
     }
 
     pub fn source(self) -> Source {
@@ -466,14 +466,14 @@ mod tests {
         assert_eq!(src("2M"), Some((Interval::Mo1, 2)));
         assert_eq!(ChartTimeframe::parse("2h"), Some(ChartTimeframe::H2), "the built-in, not one of hours");
         assert_eq!(ChartTimeframe::parse("12M"), Some(ChartTimeframe::Mo12));
-        for s in ["90m", "7m", "690m", "23h", "18M", "365d", "52w", "24M", "105m"] {
+        for s in ["90m", "7m", "690m", "23h", "18M", "365d", "52w", "24M", "105m", "1000m", "36h", "500d", "999999M"] {
             assert_eq!(ChartTimeframe::parse(s).map(ChartTimeframe::name).as_deref(), Some(s));
         }
     }
 
     #[test]
     fn lengths_spelt_another_way_or_out_of_reach_are_refused() {
-        for s in ["", "m", "0m", "07m", "60m", "120m", "721m", "24h", "48h", "366d", "53w", "25M", "1000m", "7x", "7 m", "-7m", "1.5h", "7é"] {
+        for s in ["", "m", "M", "0m", "07m", "60m", "120m", "1440m", "24h", "48h", "1000000M", "7x", "7 m", "-7m", "1.5h", "7é"] {
             assert_eq!(ChartTimeframe::parse(s), None, "{s}");
         }
     }
@@ -503,6 +503,21 @@ mod tests {
         assert_eq!(out.iter().map(|c| (c.open_time - t("2026-09-13")) / MINUTE).collect::<Vec<_>>(), [0, 7, 14]);
         assert_eq!(out.iter().map(|c| c.volume).collect::<Vec<_>>(), [7.0, 7.0, 6.0]);
         assert_eq!(out[1].high, 14.0);
+    }
+
+    #[test]
+    fn a_bar_of_a_day_or_more_counts_from_the_epoch_however_long() {
+        let h36 = ChartTimeframe::parse("36h").unwrap();
+        assert_eq!((h36.source().interval, h36.source().group), (Interval::H12, 3));
+        assert_eq!(h36.align(t("2026-09-13T10:00Z")) % (36 * HOUR), 0);
+        let m120 = ChartTimeframe::parse("120M").unwrap();
+        assert_eq!(m120.align(t("2026-09-13")), t("2020-01-01"));
+        assert_eq!(m120.end(t("2020-01-01")), t("2030-01-01"));
+        let far = ChartTimeframe::parse("999999M").unwrap();
+        let start = far.align(t("2026-09-13"));
+        assert!(start <= t("2026-09-13") && far.end(start) > t("2026-09-13"));
+        assert_eq!(weekday(ChartTimeframe::parse("999999w").unwrap().align(t("2026-09-13"))), 1);
+        assert!(ChartTimeframe::parse("999999m").unwrap() < ChartTimeframe::parse("999999w").unwrap());
     }
 
     #[test]

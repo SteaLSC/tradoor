@@ -11,15 +11,13 @@ export interface TimeframeDef {
   live: boolean;
 }
 
-/** The longest of each unit a reader's own may be (`ChartTimeframe::parse`; the menu says why in lib/timeframe-input). */
-export const UNIT_MAX: Record<string, number> = { m: 719, h: 23, d: 365, w: 52, M: 24 };
 const UNIT_NAME: Record<string, string> = { m: 'minute', h: 'hour', d: 'day', w: 'week', M: 'month' };
 const ONE: Record<string, string[]> = { '1d': ['D', 'Daily'], '1w': ['W', 'Weekly'], '1M': ['M', 'Monthly'] };
 
-/** A built-in, or a count and a unit; whole hours are spelt in hours. */
+/** A count up to 999,999 and a unit; whole hours are spelt in hours and days in days (`ChartTimeframe::parse`). */
 export const isTimeframe = (v: unknown): v is string => {
-  const m = typeof v === 'string' && /^([1-9]\d{0,2})([mhdwM])$/.exec(v);
-  return !!m && +m[1]! <= UNIT_MAX[m[2]!]! && (m[2] !== 'm' || +m[1]! % 60 > 0);
+  const m = typeof v === 'string' && /^([1-9]\d{0,5})([mhdwM])$/.exec(v);
+  return !!m && +m[1]! % ({ m: 60, h: 24 }[m[2]!] ?? Infinity) > 0;
 };
 
 /** `7m` `3h` stay as they are; days and weeks take capitals: 2D, 3W. */

@@ -31,6 +31,8 @@ const TABLE_EDGE_TOUCH: f32 = 12.0;
 /// A chart opens on this many bars: all of them at once makes every candle a
 /// hairline, which shows the trend and nothing about any setup.
 const DEFAULT_VISIBLE_BARS: f64 = 150.0;
+/// Fewer bars than this open spaced as if there were this many: a few candles, not slivers.
+const FEW_BARS: f64 = 30.0;
 /// The most bars a chart of 15 minutes or shorter shows at once, zoomed all
 /// the way out — its draw distance. A frame costs what the bars on screen
 /// cost, and a minute chart zoomed out to half a pixel a bar drew 4,800 of
@@ -2211,7 +2213,8 @@ impl Chart {
             return ((self.time.width / footprint::READABLE_SPACING).max(3.0), RIGHT_MARGIN_BARS);
         }
         let n = self.total_bars();
-        let (Some(_), Some(profiles)) = (self.tpo(), self.tpo_profiles.as_ref()) else { return (DEFAULT_VISIBLE_BARS, RIGHT_MARGIN_BARS) };
+        // A few bars (a young market, a 36M chart) open as candles, not slivers.
+        let (Some(_), Some(profiles)) = (self.tpo(), self.tpo_profiles.as_ref()) else { return (DEFAULT_VISIBLE_BARS.min((n as f64).max(FEW_BARS)), RIGHT_MARGIN_BARS) };
         let from = profiles.list.len().saturating_sub(TPO_FALLBACK_SESSIONS);
         let first = profiles.list.get(from).map_or(0, |p| p.first);
         // Room for the current profile to widen, and for its lines to be read.
@@ -2873,7 +2876,7 @@ impl Chart {
         let mut badges: Vec<Badge> = Vec::new();
         let p = self.precision();
         badges.push(Badge { pane: 0, y: last_y, text: format_price(last.close, Some(p)), bg: last_color, fg: last_color.contrast_text(), mark: None });
-        if !self.replay && (self.timeframe.source().interval.ms().is_some() || self.timeframe.source().interval == Interval::Mo1) {
+        if !self.replay {
             let close_at = self.timeframe.end(self.timeframe.align(now));
             badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None });
         }
@@ -4652,6 +4655,25 @@ mod tests {
     fn inked(c: &mut Chart, color: Color) -> usize {
         let frame = c.render(1_800_000_000_000).clone();
         frame.colors.chunks(4).filter(|p| *p == [color.r, color.g, color.b, color.a]).count()
+    }
+
+    #[test]
+    fn a_few_bars_open_as_candles_and_a_bar_years_long_counts_down_in_years() {
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1000.0, 600.0, 1.0);
+        c.set_candles(candles(3));
+        c.render(1_800_000_000_000);
+        let wide = c.time.bar_spacing;
+        let mut d = chart();
+        d.render(1_800_000_000_000);
+        assert!(wide > 4.0 * d.time.bar_spacing, "{wide} against {}", d.time.bar_spacing);
+        let countdowns = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().filter(|t| t.text.contains(':') || t.text.ends_with('h')).count();
+        assert!(countdowns(&mut d) > 0);
+        let mut e = Chart::new(ChartTimeframe::parse("120M").unwrap());
+        e.resize(1000.0, 600.0, 1.0);
+        e.set_candles(candles(3));
+        let texts: Vec<String> = e.render(1_800_000_000_000).texts.iter().map(|t| t.text.clone()).collect();
+        assert!(texts.iter().any(|t| t.ends_with('y')), "{texts:?}");
     }
 
     #[test]

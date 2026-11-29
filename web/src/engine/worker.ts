@@ -895,12 +895,13 @@ class Slot {
     const all = this.replayAt === null ? this.closed : sliceCols(this.closed, 0, this.replayEnd());
     const k = all.time.length > this.window ? sliceCols(all, all.time.length - this.window) : all;
     this.engine.set_candles(k.time, k.open, k.high, k.low, k.close, k.volume, k.buy);
-    if (this.fresh && k.time.length > 0) {
+    if (this.fresh) {
       // A market of its own opens at its own last bars, not where the one
-      // before was scrolled to.
+      // before was scrolled to. None closed yet (a 36M bar on a young market)
+      // is loaded too: the message says so, under the forming bar.
       this.fresh = false;
       this.engine.set_loading(false);
-      this.engine.reset_view();
+      if (k.time.length > 0) this.engine.reset_view();
     }
     // A bar longer than a day opens before the week, month or year it sits in,
     // so key levels read the daily bars it was folded from where there are any.
@@ -910,7 +911,8 @@ class Slot {
     this.levels?.push();
     this.formulaBars = k;
     if (this.watching) this.postBars(k);
-    this.engine.set_message(k.time.length > 0 ? '' : this.replayAt === null ? 'No closed candles for this market and timeframe yet.' : 'No bars this far back on this market and timeframe.');
+    // A bar longer than the market's history is its one candle, forming: no message over it.
+    this.engine.set_message(k.time.length > 0 || (this.live && this.replayAt === null) ? '' : this.replayAt === null ? 'No closed candles for this market and timeframe yet.' : 'No bars this far back on this market and timeframe.');
     this.candlesIn = true;
     this.pushLive();
     this.runFormulas();
@@ -1034,6 +1036,7 @@ class Slot {
     // Before the closed bars are in, the chart drawn is the last market's: the
     // bar and its price wait, to go out with them.
     if (!this.candlesIn || this.replayAt !== null) return;
+    if (!prev && this.closed.time.length === 0) this.engine.set_message('');
     this.liveDue = true;
     this.setPrice(bar.close);
   }

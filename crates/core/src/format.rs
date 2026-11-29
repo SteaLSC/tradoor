@@ -207,7 +207,10 @@ pub fn format_countdown(ms: i64) -> String {
     }
     let total = ms / 1000;
     let (days, hours, minutes, seconds) = (total / 86_400, total % 86_400 / 3600, total % 3600 / 60, total % 60);
-    if days > 0 {
+    if days > 999 {
+        // A bar years long (a reader's own 120M) keeps to the width of the price scale.
+        format!("{}y", days / 365)
+    } else if days > 0 {
         format!("{days}d {hours:02}h")
     } else if hours > 0 {
         format!("{hours}:{minutes:02}:{seconds:02}")
@@ -316,6 +319,7 @@ mod tests {
         assert_eq!(format_countdown(59 * 60_000 + 59_000), "59:59");
         assert_eq!(format_countdown(2 * 3_600_000 + 5 * 60_000 + 33_000), "2:05:33");
         assert_eq!(format_countdown(3 * 86_400_000 + 4 * 3_600_000), "3d 04h");
+        assert_eq!(format_countdown(1_095 * 86_400_000), "3y", "a bar years long keeps to the price scale's width");
         assert_eq!((format_countdown(0), format_countdown(-5_000)), ("00:00".to_string(), "00:00".to_string()));
     }
 }
