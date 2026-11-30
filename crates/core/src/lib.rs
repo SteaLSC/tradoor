@@ -14,6 +14,7 @@ pub mod num;
 pub mod sort;
 pub mod indicators;
 pub mod live;
+pub mod rules;
 pub mod studies;
 pub mod time;
 pub mod timeframe;
