@@ -1582,6 +1582,8 @@ function handle(msg: ToWorker): void {
       slot.resize(msg.width, msg.height, msg.dpr);
       break;
     case 'heat':
+      // A chart drawn on its 2D canvas (past the graphics budget) paints its background whole: no heatmap shows under it.
+      if (slot.engine.renderer() !== 'webgl2') break;
       if (msg.port !== undefined) slot.heat = msg.port;
       slot.engine.set_theme_value('background', msg.bg);
       slot.markMeta();
