@@ -12,8 +12,9 @@
 //!
 //! Stored as columns a minute under a market of their own, so the recorded
 //! columns are never written over, and sent only where none were recorded.
-//! From the first of January 2026, a day a request, a pause between, every
-//! day the archive has and this server has not yet read.
+//! Newest first, from yesterday back to the first of January 2026 — the weeks
+//! a reader looks at soonest come in soonest — a day a request, a pause
+//! between, every day the archive has and this server has not yet read.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -51,13 +52,12 @@ pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>) {
     });
 }
 
-/// Every day from FROM to yesterday not yet read, one at a time.
+/// Every day from yesterday back to FROM not yet read, one at a time.
 async fn round(pool: &deadpool_postgres::Pool, http: &reqwest::Client) -> anyhow::Result<()> {
     let (y, m, d) = FROM;
-    let today = now_ms().div_euclid(DAY) * DAY;
+    let first = days_from_civil(y, m, d) * DAY;
     let mut read = 0;
-    let mut day = days_from_civil(y, m, d) * DAY;
-    while day < today {
+    for day in days_back(now_ms(), first) {
         if !have(pool, day).await? {
             match fetch(http, day).await {
                 Ok(Some(columns)) => {
@@ -70,12 +70,17 @@ async fn round(pool: &deadpool_postgres::Pool, http: &reqwest::Client) -> anyhow
             }
             sleep(Duration::from_secs(2)).await;
         }
-        day += DAY;
     }
     if read > 0 {
         tracing::info!(days = read, "heatmap bands read from Binance's depth archive");
     }
     Ok(())
+}
+
+/// The days to read, newest first: yesterday back to `first`, today being still under way.
+fn days_back(now: i64, first: i64) -> impl Iterator<Item = i64> {
+    let today = now.div_euclid(DAY) * DAY;
+    (1..).map(move |n| today - n * DAY).take_while(move |&day| day >= first)
 }
 
 async fn have(pool: &deadpool_postgres::Pool, day: i64) -> anyhow::Result<bool> {
@@ -226,6 +231,15 @@ mod tests {
         let c = &cols[0];
         let size = heat::size_of(c.q[((59_800.0 / STEP).floor() as i64 - c.base) as usize]);
         assert!((size - 60.0 / 600.0 * 25.0).abs() < 0.1, "{size}");
+    }
+
+    #[test]
+    fn the_days_are_read_newest_first() {
+        let first = days_from_civil(2026, 1, 1) * DAY;
+        let now = days_from_civil(2026, 1, 4) * DAY + 3_600_000;
+        let days: Vec<String> = days_back(now, first).map(iso_date).collect();
+        assert_eq!(days, ["2026-01-03", "2026-01-02", "2026-01-01"]);
+        assert_eq!(days_back(first, first).count(), 0, "nothing before the first day");
     }
 
     #[test]
