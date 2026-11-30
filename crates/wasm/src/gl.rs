@@ -90,7 +90,7 @@ fn parts(gl: &GL) -> Result<Parts, JsValue> {
 impl Gl {
     pub fn new(canvas: OffscreenCanvas) -> Result<Self, JsValue> {
         let options = js_sys::Object::new();
-        for (key, value) in [("antialias", true), ("alpha", false), ("depth", false), ("stencil", false), ("preserveDrawingBuffer", false)] {
+        for (key, value) in [("antialias", true), ("alpha", true), ("depth", false), ("stencil", false), ("preserveDrawingBuffer", false)] {
             js_sys::Reflect::set(&options, &key.into(), &value.into())?;
         }
         let gl: GL = canvas.get_context_with_context_options("webgl2", &options)?.ok_or("WebGL2 is not available in this browser")?.dyn_into()?;
@@ -123,7 +123,10 @@ impl Gl {
         gl.viewport(0, 0, w as i32, h as i32);
         gl.disable(GL::SCISSOR_TEST);
         let bg = frame.background;
-        gl.clear_color(f32::from(bg.r) / 255.0, f32::from(bg.g) / 255.0, f32::from(bg.b) / 255.0, 1.0);
+        // See-through where the page draws a layer under the chart (the order book
+        // heatmap). The canvas is premultiplied: a clear background is clear in every channel.
+        let a = f32::from(bg.a) / 255.0;
+        gl.clear_color(f32::from(bg.r) / 255.0 * a, f32::from(bg.g) / 255.0 * a, f32::from(bg.b) / 255.0 * a, a);
         gl.clear(GL::COLOR_BUFFER_BIT);
         let vertices = frame.vertex_count();
         if vertices == 0 {
@@ -193,6 +196,7 @@ impl Flat {
         }
         let dpr = f64::from(frame.dpr);
         let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
+        ctx.clear_rect(0.0, 0.0, f64::from(frame.width), f64::from(frame.height));
         ctx.set_fill_style_str(&frame.background.css());
         ctx.fill_rect(0.0, 0.0, f64::from(frame.width), f64::from(frame.height));
         fill_triangles(ctx, frame);

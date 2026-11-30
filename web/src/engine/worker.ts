@@ -265,6 +265,8 @@ class Slot {
   private demo: ReturnType<typeof setInterval> | undefined;
   /** Its tab is not shown: nothing is drawn, everything else carries on. */
   hidden = false;
+  /** The order book heatmap's worker, drawing under this chart: told where the price pane stands after every frame. */
+  heat: MessagePort | null = null;
   /** The footprint as last handed in: a later one may keep the start of it (`keep`) and send the rest. */
   fp = new Float64Array();
   /** The ticker's perpetual on each exchange, whose liquidations the feed shows. */
@@ -1304,6 +1306,8 @@ class Slot {
         this.legendKey = key;
         post({ t: 'legend', id: this.id, value: legend });
       }
+      const e = this.engine;
+      this.heat?.postMessage([e.visible_from(), e.right_room(), e.bar_time_at(0) ?? NaN, e.bar_time_at(1e9) ?? NaN, e.price_at(0), e.price_at(500), e.price_at(1000), legend.axisX, ...legend.panes.map((p: { top: number }) => p.top)]);
       this.flushEvents();
     }
     if (this.metaDirty) {
@@ -1548,7 +1552,8 @@ function handle(msg: ToWorker): void {
   if (msg.t === 'theme') {
     theme.set(msg.key, msg.value);
     for (const slot of slots.values()) {
-      slot.engine.set_theme_value(msg.key, msg.value);
+      // Under a heatmap the background is the heatmap's to paint.
+      if (!slot.heat || msg.key !== 'background') slot.engine.set_theme_value(msg.key, msg.value);
       slot.markMeta();
     }
     return;
@@ -1575,6 +1580,11 @@ function handle(msg: ToWorker): void {
       break;
     case 'resize':
       slot.resize(msg.width, msg.height, msg.dpr);
+      break;
+    case 'heat':
+      if (msg.port !== undefined) slot.heat = msg.port;
+      slot.engine.set_theme_value('background', msg.bg);
+      slot.markMeta();
       break;
     case 'visible':
       slot.show(msg.value);

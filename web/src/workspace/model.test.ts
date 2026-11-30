@@ -73,3 +73,16 @@ Deno.test('a chart keeps how its studies draw, and nothing that cannot be a styl
   delete (chart as Partial<ChartPanelState>).studyStyles;
   assertEquals((validate(JSON.parse(JSON.stringify(doc)))!.panels[chart.id] as ChartPanelState).studyStyles, {});
 });
+
+Deno.test('a chart keeps its heatmap settings, every exchange of Aggregate with them', async () => {
+  const { HEAT_DEFAULTS, writeHeat } = await import('../lib/heatmap.ts');
+  const exchanges = ['bybit', 'okx', 'bitget', 'kraken', 'gate', 'aster', 'htx', 'bitfinex', 'bitstamp', 'bingx'].flatMap((e) => [`${e}-perp`, `${e}-spot`]).join(',');
+  const settings = writeHeat({ ...HEAT_DEFAULTS, exchanges: `${exchanges},coinbase-spot`, askColor: '#00ff88' });
+  const doc = defaultWorkspace();
+  const chart = Object.values(doc.panels).find((p) => p.type === 'chart')! as ChartPanelState;
+  chart.heat = true;
+  chart.heatSettings = settings;
+  const back = validate(JSON.parse(JSON.stringify(doc)))!;
+  const kept = back.panels[chart.id] as ChartPanelState;
+  assertEquals([kept.heat, kept.heatSettings], [true, settings]);
+});

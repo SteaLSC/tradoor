@@ -8,6 +8,7 @@ web/dist
 web/src/wasm/pkg
 web/src/wasm/frost-script
 web/src/wasm/footprint
+web/src/wasm/heatmap
 web/src/wasm/trade
 web/src/wasm/lighter
 *.log

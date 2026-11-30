@@ -368,6 +368,8 @@ export type ToWorker =
   | { t: 'pointer'; id: string; kind: PointerKind; x: number; y: number; button: number; shift?: boolean; ctrl?: boolean; touch?: boolean }
   | { t: 'wheel'; id: string; x: number; y: number; dx: number; dy: number }
   | { t: 'theme'; key: string; value: string }
+  /** A heatmap under the chart: the port its worker hears the view on (null: gone), and the background to draw (see-through while it is on). */
+  | { t: 'heat'; id: string; port?: MessagePort | null; bg: string }
   /** What the layout keeps in step across its charts: the crosshair's time, and the time at the right edge. */
   | { t: 'sync'; crosshair: boolean; time: boolean }
   /** Every exchange's mark, as `markSpec` writes it, numbered by MARK_ORDER. */

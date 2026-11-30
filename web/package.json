@@ -23,6 +23,17 @@
       "limit": "27.5 kB"
     },
     {
+      "name": "heatmap worker js",
+      "path": "dist/assets/heat-worker-*.js",
+      "limit": "4 kB"
+    },
+    {
+      "name": "heatmap wasm",
+      "path": "dist/assets/heatmap-*.wasm",
+      "limit": "27 kB",
+      "gzip": true
+    },
+    {
       "name": "engine wasm",
       "path": "dist/assets/tradoor_wasm_bg-*.wasm",
       "limit": "159 kB",

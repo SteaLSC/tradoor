@@ -29,3 +29,7 @@ panic = "abort"
 # The footprint fold runs over days of minutes at once: speed before size, for it alone.
 [profile.wasm.package.tradoor-footprint-wasm]
 opt-level = 3
+
+# The heatmap colours a column of cells as it comes and a whole picture now and then: speed too.
+[profile.wasm.package.tradoor-heatmap-wasm]
+opt-level = 3

@@ -1,0 +1,13 @@
+[package]
+name = "tradoor-heatmap-wasm"
+description = "The order book heatmap for the browser: the book's samples held, coloured into pixels and placed on the chart, for the heatmap's worker: no imports."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tradoor-codec.workspace = true

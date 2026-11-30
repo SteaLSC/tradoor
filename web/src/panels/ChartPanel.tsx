@@ -55,6 +55,8 @@ const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m
 const LayersPanel = lazy(() => import('../components/LayersPanel').then((m) => ({ default: m.LayersPanel })));
 const DrawingSheet = lazy(() => import('../components/DrawingSheet').then((m) => ({ default: m.DrawingSheet })));
 const TimeframeMenu = lazy(() => import('../components/TimeframeMenu').then((m) => ({ default: m.TimeframeMenu })));
+const FootprintLens = lazy(() => import('../components/FootprintLens').then((m) => ({ default: m.FootprintLens })));
+const Heatmap = lazy(() => import('../components/Heatmap').then((m) => ({ default: m.Heatmap })));
 const StrategyTester = lazy(() => import('../components/StrategyTester').then((m) => ({ default: m.StrategyTester })));
 
 
@@ -317,7 +319,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** The row under the pointer, with the numbers that made it. */
   const hoveredCell = () => {
     const c = legend()?.footprint;
-    return c ? { at: c.time, price: c.price, buy: c.buy, sell: c.sell, x: c.x, y: c.y } : null;
+    return c ? { at: c.time, price: c.price, step: c.step, buy: c.buy, sell: c.sell, x: c.x, y: c.y } : null;
   };
 
   const hoveredFlow = () => {
@@ -349,6 +351,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     onCleanup(k.want(market()));
   });
   const footprintOn = () => !props.training && props.panel.footprint === true && footprintable() && !tpoShown();
+  /** The order book heatmap: under candles or a line, where the venue has a book. */
+  /** The heatmap's settings, open under its button. */
+  const [heatMenu, setHeatMenu] = createSignal(false);
+  const heatOn = () => props.panel.heat === true && !props.training && !tpoShown() && !footprintOn() && !isRatio(market()) && !forceFlatRenderer();
   const lineOn = () => props.panel.line === true && !tpoShown() && !footprintOn();
   /** What the chart draws its bars as. TPO is one type: its period is picked in its quick settings. */
   const chartType = () => (tpoShown() ? 'tpo' : footprintOn() ? 'footprint' : lineOn() ? 'line' : 'candles');
@@ -1781,6 +1787,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <span class="tb-word">{tl(chartTypes().find((t) => t.value === chartType())?.label ?? 'Candles')}</span>
           <Icon name="chevron" size={10} />
         </button>
+{/* Gone on a footprint or TPO chart, whose cells and profiles the heatmap would only crowd. */}
+        <Show when={!tpoShown() && !footprintOn()}>
+                <button class="tb heat-btn" classList={{ on: heatOn() }} onPointerDown={(e) => e.stopPropagation()} onClick={() => (heatOn() ? setHeatMenu((v) => !v) : patchPanel(id, { heat: true }))}>
+          <Icon name="flame" size={13} />
+          <span class="tb-word">{tl('Heatmap')}</span>
+        </button>
+        </Show>
         </Show>
         <Show when={footprintOn()}>
           <span class="sep" />
@@ -2186,17 +2199,12 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </button>
             )}
           </Show>
+          <Show when={heatOn()}>
+            <Heatmap sid={sid} panel={props.panel} gl={chart.gl} box={box} menu={heatMenu()} onMenu={setHeatMenu} />
+          </Show>
           <Show when={hoveredCell()}>
             {(h) => (
-              <div class="flow-label" classList={{ bull: h().buy > h().sell, bear: h().buy < h().sell }} style={{ left: `${h().x + 14}px`, top: `${h().y - 12}px` }}>
-                <span class="dim">{formatPrice(h().price, digitsFor(market(), h().price))}</span>
-                <b>{formatTurnover(h().buy)}</b>
-                <span class="dim">{tl('bought')}</span>
-                <b>{formatTurnover(h().sell)}</b>
-                <span class="dim">{tl('sold')}</span>
-                <span>{h().buy >= h().sell ? '+' : '-'}{formatTurnover(Math.abs(h().buy - h().sell))}</span>
-                <span class="dim">{formatClock(h().at)}</span>
-              </div>
+              <FootprintLens cell={h()} box={box} market={market()} />
             )}
           </Show>
           <Show when={trainingCard()}>

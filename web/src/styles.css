@@ -1922,3 +1922,67 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .dmenu-at { position: relative; }
 .dmenu { bottom: calc(100% + 4px); left: 0; }
 .dmenu button { padding: 6px 10px; font-size: .75rem; }
+
+/* The order book heatmap (components/Heatmap): its strip over the chart, its settings and the magnifier. */
+.heatbar { position: absolute; z-index: 7; top: 34px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; border: 1px solid var(--border); border-radius: 4px; background: color-mix(in oklab, var(--surface) 92%, transparent); font-size: .6875rem; white-space: nowrap; }
+.heat-ramp { display: flex; height: 6px; width: 72px; border-radius: 2px; overflow: hidden; }
+.heat-ramp i, .heat-swatch i { flex: 1; }
+.heatmenu { position: fixed; z-index: 60; width: 320px; max-height: calc(100vh - 80px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 6px 20px #000a; white-space: normal; font-size: .6875rem; }
+.heatmenu p { margin: 0; font-size: .625rem; line-height: 1.45; }
+.heat-row { display: flex; align-items: center; gap: 4px; }
+.heat-row > .dim { width: 58px; flex: none; }
+.heat-swatch { display: flex; width: 40px; height: 16px; padding: 0; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; background: none; cursor: pointer; }
+.heat-swatch.on { outline: 1px solid var(--primary); outline-offset: 1px; }
+.heat-lens { position: absolute; z-index: 6; width: 244px; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: 0 6px 20px #000a; font-size: .6875rem; pointer-events: none; }
+.heat-lens-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.heat-lens-head .dim { font-size: .625rem; }
+.heat-grid { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 2px; align-items: center; text-align: center; }
+.heat-grid .price { text-align: right; padding-right: 4px; }
+.heat-grid .mid:not(.heat-cell) { color: var(--text); }
+.heat-cell { padding: 3px 0; border-radius: 2px; background: color-mix(in oklab, var(--text) 6%, transparent); font-variant-numeric: tabular-nums; }
+.heat-cell.lit { color: #111; font-weight: 600; }
+.heat-cell.mid { outline: 1px solid var(--text); }
+.heat-lens-foot { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.heat-lens-foot .up { color: var(--bull); }
+.heat-lens-foot .down { color: var(--bear); }
+.heat-head { justify-content: space-between; }
+.heatbar.slim { padding: 2px; }
+.heat-ramp.wide { width: 120px; }
+.heat-slider { display: flex; align-items: center; width: 140px; height: 14px; }
+.heat-track { position: relative; flex: 1; height: 6px; border-radius: 3px; }
+.heat-handle { position: absolute; top: 50%; width: 10px; height: 14px; margin-left: -5px; border: 1px solid var(--bg); border-radius: 2px; background: var(--text); transform: translateY(-50%); cursor: ew-resize; touch-action: none; }
+.heat-tabs { display: flex; gap: 4px; }
+.heat-maps { flex-wrap: wrap; }
+.heat-maps .heat-swatch { width: 30px; }
+.heat-num { flex: 1; min-width: 0; width: auto; padding: 2px 5px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); color: var(--text); font: inherit; font-size: .6875rem; }
+.heat-row input[type='range'] { flex: 1; min-width: 0; }
+.heat-row .num { width: 36px; text-align: right; }
+.heat-reset { align-self: flex-start; }
+.heat-row > .dim { width: 72px; }
+.heat-head { gap: 8px; }
+.heat-head .heat-since { flex: 1; text-align: right; }
+.heat-switch { position: relative; width: 30px; height: 16px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer; }
+.heat-switch i { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
+.heat-switch.on { background: color-mix(in oklab, var(--primary) 30%, var(--bg)); border-color: var(--primary); }
+.heat-switch.on i { left: 16px; background: var(--primary); }
+/* A phone: the settings rise from the foot of the screen, under the thumb. */
+@media (max-width: 640px) {
+  .heatmenu { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto; max-height: 70vh; }
+  .heatbar { top: 8px; }
+}
+.heat-colour { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.heat-colour input[type='color'] { width: 22px; height: 16px; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: none; cursor: pointer; }
+.heat-colour input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.heat-colour input[type='color']::-webkit-color-swatch { border: 0; border-radius: 2px; }
+.heat-colour input[type='color']::-moz-color-swatch { border: 0; border-radius: 2px; }
+.heat-note { margin: 0; font-size: .625rem; line-height: 1.45; }
+.heat-group { justify-content: space-between; margin-top: 4px; }
+.heat-venues { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.heat-venue { display: flex; align-items: center; gap: 5px; padding: 2px 0; cursor: pointer; }
+.heat-venue:not(.on) span:first-of-type { color: var(--muted); }
+.heat-venue input { margin: 0; accent-color: var(--primary); }
+/* The footprint's magnifier: the heatmap's lens, narrower, a bar of who took the row. */
+.fp-lens { width: 180px; }
+.fp-split { display: flex; height: 5px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; background: var(--border); }
+.fp-split .up { background: var(--bull); }
+.fp-split .down { background: var(--bear); }

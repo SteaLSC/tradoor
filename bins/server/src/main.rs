@@ -20,6 +20,8 @@ mod econ;
 mod favourites;
 mod flow;
 mod footprint;
+mod heatmap;
+mod heatmap_history;
 mod footprint_history;
 mod footprint_lighter;
 mod ihsg;
@@ -208,6 +210,8 @@ async fn main() -> anyhow::Result<()> {
             alert_watch::start(work.clone(), doh.clone(), catalog.clone(), telegram.clone());
             let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), telegram.clone()));
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
+            heatmap::Heatmap::start(work.clone(), doh.clone());
+            heatmap_history::start(work.clone(), doh.clone());
             let history: Vec<String> = cli.footprint_history.iter().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
             footprint_history::start(work.clone(), &doh, cli.data_dir.join("footprint-archive"), history)?;
             journal::start(work.clone(), &doh, catalog.clone());

@@ -13,7 +13,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tradoor_store::DataDir;
 
-use crate::{account, alerts, catalog::Catalog, drawings, econ, favourites, flow, footprint, footprint_history, indices, journal, limits, liquidations, open_interest, relay, session, signals, telegram, training, workspaces};
+use crate::{account, alerts, catalog::Catalog, drawings, econ, favourites, flow, footprint, footprint_history, heatmap, indices, journal, limits, liquidations, open_interest, relay, session, signals, telegram, training, workspaces};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -165,6 +165,8 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/footprint", get(footprint::bars))
         .route("/footprint/markets", get(footprint::recorded))
         .route("/footprint/history", get(footprint_history::history))
+        .route("/heatmap", get(heatmap::columns))
+        .route("/heatmap/markets", get(heatmap::recorded))
         .route("/account", get(account::status))
         .route("/account/signin", axum::routing::post(account::sign_in))
         .route("/account/signin/{code}", get(account::collected))

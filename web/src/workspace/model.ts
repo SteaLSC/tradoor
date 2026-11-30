@@ -116,6 +116,9 @@ export interface ChartPanelState extends PanelBase {
   pctApart?: boolean;
   /** A line through the closes in place of the candles. */
   line?: boolean;
+  /** The order book heatmap under the candles, and its settings, `key=value;…` (lib/heatmap). */
+  heat?: boolean;
+  heatSettings?: string;
   /** The strategy tester under the chart, where it has been opened: kept as stored, and read
    *  with every value checked by lib/backtest-state readBacktest before anything uses it. */
   backtest?: unknown;
@@ -421,6 +424,9 @@ function readPanel(id: string, raw: unknown): Panel | null {
     p.legendShut = raw.legendShut === true;
     p.pctApart = raw.pctApart === true;
     p.line = raw.line === true;
+    p.heat = raw.heat === true;
+    // Every setting and every exchange of Aggregate: some 300 characters, with room.
+    if (typeof raw.heatSettings === 'string' && raw.heatSettings.length <= 2_000) p.heatSettings = raw.heatSettings;
     p.paneWeights = str(raw.paneWeights, '');
     // A TPO panel from before TPO was a chart style keeps its weekly split, as
     // does a chart saved while TPO was an on/off switch.
