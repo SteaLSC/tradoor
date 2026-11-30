@@ -158,6 +158,13 @@ export class Book {
   private cachedTick = 0;
   /** Between the best bid and ask, as of the last change: where pulls are kept around. */
   private mid = 0;
+  /**
+   * The best bid and ask, kept as levels change rather than looked for over a
+   * whole side after every message: a feed sending a level a frame (Kraken's)
+   * made that a scan of thousands of levels for each one. Looked for again only
+   * once the best itself is gone (`stale`).
+   */
+  private top = { bid: Number.NEGATIVE_INFINITY, ask: Number.POSITIVE_INFINITY, staleBid: true, staleAsk: true };
 
   constructor(readonly keep = Number.POSITIVE_INFINITY) {}
 
@@ -169,6 +176,7 @@ export class Book {
     this.seq = msg.last;
     this.synced = true;
     this.cachedTick = 0;
+    this.top.staleBid = this.top.staleAsk = true;
     this.uncross(true);
   }
 
@@ -191,6 +199,7 @@ export class Book {
       return out;
     };
     this.apply({ bids: [...msg.bids, ...gone(this.bids, msg.bids, true)], asks: [...msg.asks, ...gone(this.asks, msg.asks, false)], last: undefined }, now);
+    this.top.staleBid = this.top.staleAsk = true;
   }
 
   /** Changes on top of what is held. */
@@ -212,6 +221,7 @@ export class Book {
       const before = side.get(p) ?? 0;
       if (q > 0) side.set(p, q);
       else side.delete(p);
+      this.noteTop(name, p, q > 0);
       let change = q - before;
       if (change < 0) {
         // Traded away, not pulled: as much of it as trades there account for.
@@ -265,16 +275,38 @@ export class Book {
    * A bid at or above the best ask cannot stand: one side is stale — a level
    * the exchange stopped telling of. The side just changed is taken as right.
    */
+  /** A level set (`held`) or gone, as it moves the best of its side. */
+  private noteTop(name: 'bids' | 'asks', price: number, held: boolean): void {
+    const t = this.top;
+    if (name === 'bids') {
+      if (held && price > t.bid) t.bid = price;
+      else if (!held && price === t.bid) t.staleBid = true;
+    } else if (held && price < t.ask) t.ask = price;
+    else if (!held && price === t.ask) t.staleAsk = true;
+  }
+
+  /** The best bid and ask held, looked for over a side only where the last best went. */
+  private best(): [number, number] {
+    const t = this.top;
+    if (t.staleBid) [t.bid, t.staleBid] = [bestBid(this.bids), false];
+    if (t.staleAsk) [t.ask, t.staleAsk] = [bestAsk(this.asks), false];
+    return [t.bid, t.ask];
+  }
+
   private uncross(bidsRight: boolean): void {
     for (let guard = 0; guard < 10_000; guard++) {
-      const bid = bestBid(this.bids);
-      const ask = bestAsk(this.asks);
+      const [bid, ask] = this.best();
       if (!(bid >= ask)) {
         if (Number.isFinite(bid) && Number.isFinite(ask)) this.mid = (bid + ask) / 2;
         return;
       }
-      if (bidsRight) this.asks.delete(ask);
-      else this.bids.delete(bid);
+      if (bidsRight) {
+        this.asks.delete(ask);
+        this.top.staleAsk = true;
+      } else {
+        this.bids.delete(bid);
+        this.top.staleBid = true;
+      }
     }
   }
 
@@ -288,6 +320,7 @@ export class Book {
     this.asks.clear();
     this.synced = false;
     this.seq = undefined;
+    this.top.staleBid = this.top.staleAsk = true;
     this.cachedTick = 0;
   }
 }
@@ -646,7 +679,8 @@ export function holdFlow(market: string): Flow {
   return entry.flow;
 }
 
-export function releaseFlow(flow: Flow): void {
+/** `linger`: how long its sockets stay open for someone to show it again; the heatmap's books, a moment, as each is unticked. */
+export function releaseFlow(flow: Flow, linger = LINGER_MS): void {
   const entry = flows.get(flow.market);
   if (!entry || entry.flow !== flow) return;
   entry.users -= 1;
@@ -654,7 +688,7 @@ export function releaseFlow(flow: Flow): void {
   entry.linger = setTimeout(() => {
     flows.delete(flow.market);
     flow.close();
-  }, LINGER_MS);
+  }, linger);
 }
 
 // ---------------------------------------------------------------- reading trades

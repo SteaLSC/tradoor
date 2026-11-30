@@ -171,3 +171,19 @@ Deno.test('the coins in a contract, however each exchange says it', () => {
   assertEquals(coinsPerContract('gate-perp', {}), 1);
   assertEquals(coinsPerContract('binance-perp', { quanto_multiplier: '0.5' }), 1, 'coins already');
 });
+
+Deno.test('the best bid and ask are kept as levels change, and found again once the best goes', () => {
+  const b = new Book();
+  b.reset({ bids: [[100, 1], [99, 1]], asks: [[101, 1], [102, 1]], last: 1 });
+  // The best ask taken away, then a bid crossing what is left: the ask under it goes.
+  b.apply({ bids: [], asks: [[101, 0]], last: 2 }, 0);
+  b.apply({ bids: [[102.5, 3]], asks: [], last: 3 }, 0);
+  assertEquals([...b.asks.keys()], []);
+  assertEquals(bestBid(b.bids), 102.5);
+  // A new best ask above the bid stands.
+  b.apply({ bids: [], asks: [[103, 1]], last: 4 }, 0);
+  assertEquals([bestBid(b.bids), bestAsk(b.asks)], [102.5, 103]);
+  // The best bid gone: the next is found, and an ask at it is not crossed.
+  b.apply({ bids: [[102.5, 0]], asks: [[100.5, 1]], last: 5 }, 0);
+  assertEquals([bestBid(b.bids), bestAsk(b.asks)], [100, 100.5]);
+});
