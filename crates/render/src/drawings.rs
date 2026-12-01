@@ -999,8 +999,12 @@ fn paint_profile(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, c
             stroke(frame, a, b, 1.0, color.with_alpha(120), Dash::Dotted);
         }
     }
+    let anchored = d.shape.kind == DrawingKind::AnchoredProfile;
+    let right = p.right.unwrap_or(anchored);
+    // An anchored profile runs to now: its rows stand against the price scale, in the room past the
+    // newest bar, not over the bars it counts.
+    let edge = if anchored && right { plot.right() } else { x1 };
     if p.bars {
-        let right = p.right.unwrap_or(d.shape.kind == DrawingKind::AnchoredProfile);
         let reach = (x1 - x0) * p.width;
         let delta = p.volume == ProfileVolume::Delta;
         let most = pr.rows.iter().map(|r| if delta { (r.2 - r.3).abs() } else { r.2 + r.3 }).fold(0.0, f64::max);
@@ -1019,21 +1023,21 @@ fn paint_profile(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, c
             };
             let mut at = 0.0;
             for (w, c) in parts.into_iter().filter(|(w, _)| *w > 0.0) {
-                frame.rect(if right { x1 - at - w } else { x0 + at }, t, w, h, c);
+                frame.rect(if right { edge - at - w } else { x0 + at }, t, w, h, c);
                 at += w;
             }
             if p.values && b - t >= size {
                 let text = format_compact(figure);
                 let tone = p.values_color.unwrap_or(theme.text);
                 if right {
-                    frame.text(x1 - at - 3.0, (t + b) / 2.0, text, tone, Align::Right, Baseline::Middle, size, None, Some(plot));
+                    frame.text(edge - at - 3.0, (t + b) / 2.0, text, tone, Align::Right, Baseline::Middle, size, None, Some(plot));
                 } else {
                     frame.text(x0 + at + 3.0, (t + b) / 2.0, text, tone, Align::Left, Baseline::Middle, size, None, Some(plot));
                 }
             }
         }
     }
-    let end = if d.shape.style.extend_right.unwrap_or(false) { plot.right() } else { x1 };
+    let end = if anchored || d.shape.style.extend_right.unwrap_or(false) { plot.right() } else { x1 };
     for (spec, _, y, c) in profile_lines(d, pr, color).into_iter().filter(|l| l.0.on) {
         stroke(frame, (x0, y), (end, y), spec.width, spec.color.unwrap_or(c), spec.dash);
     }
@@ -1735,7 +1739,9 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
         DrawingKind::AnchoredVwap => d.series.windows(2).map(|w| distance_to_segment(cursor, (w[0].0, w[0].1), (w[1].0, w[1].1))).fold(((cursor.0 - d.points[0].0).hypot(cursor.1 - d.points[0].1) - 4.0).max(0.0), f32::min),
         DrawingKind::VolumeProfile | DrawingKind::AnchoredProfile => match &d.profile {
             Some(pr) => {
-                let (x0, x1, t, b) = (pr.x0, pr.x1, pr.top(), pr.bottom());
+                // An anchored one's rows stand against the price scale: picked up there too.
+                let x1 = if kind == DrawingKind::AnchoredProfile && style.profile.right.unwrap_or(true) { plot.right() } else { pr.x1 };
+                let (x0, t, b) = (pr.x0, pr.top(), pr.bottom());
                 let near = d.points.first().map_or(f32::INFINITY, |p| (cursor.0 - p.0).hypot(cursor.1 - p.1));
                 if cursor.0 >= x0 && cursor.0 <= x1 && cursor.1 >= t && cursor.1 <= b { 0.0 } else { near.min(distance_to_segment(cursor, (x0, t), (x0, b))).min(distance_to_segment(cursor, (x1, t), (x1, b))) }
             }

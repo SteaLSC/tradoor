@@ -6289,9 +6289,12 @@ mod tests {
         let anchored = c.place(&c.drawings[2], false).unwrap().profile.unwrap();
         assert!((anchored.x0 - 150.0).abs() < 1.0 && anchored.x1 > 450.0, "from its anchor to the newest bar");
         let theme = Theme::default();
-        let tags = drawings::profile_tags(&c.place(&c.drawings[2], false).unwrap(), &theme);
-        assert_eq!(tags.len(), 1, "its POC on the price scale");
         assert!(drawings::profile_tags(&c.place(&c.drawings[0], false).unwrap(), &theme).is_empty(), "a fixed range one keeps off it unless asked");
+        let right = c.panes[0].plot.right();
+        c.set_drawings(vec![c.drawings[2].clone()]);
+        let tags = drawings::profile_tags(&c.place(&c.drawings[0], false).unwrap(), &theme);
+        assert_eq!(tags.len(), 1, "its POC on the price scale");
+        assert_eq!(c.drawing_at(right - 3.0, anchored.mid(anchored.poc)), Some(4), "its rows stand against the price scale");
     }
 
     #[test]
