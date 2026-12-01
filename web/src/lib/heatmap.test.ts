@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { colormap, HEAT_DEFAULTS, heatStep, lutWords, readHeat, ROWS, sample, short, writeHeat } from './heatmap.ts';
+import { colormap, HEAT_DEFAULTS, heatStep, isLight, lutWords, readHeat, ROWS, sample, short, writeHeat } from './heatmap.ts';
 
 Deno.test('rows are a round step near 0.04% of the price, never finer than a tick', () => {
   assertEquals(heatStep(60_000), 25);
@@ -41,6 +41,13 @@ Deno.test('settings read back what was written, and ignore what they do not know
 Deno.test('every exchange can be chosen at once', () => {
   const all = Array.from({ length: 30 }, (_, i) => `x${String.fromCharCode(97 + (i % 26))}${i >= 26 ? 'z' : ''}-${i % 2 ? 'spot' : 'perp'}`);
   assertEquals(readHeat(writeHeat({ ...HEAT_DEFAULTS, exchanges: [...all, all[0]].join(',') })).exchanges.split(',').length, 30);
+});
+
+Deno.test('a light chart takes colours whose faint end all but vanishes', () => {
+  const [dark, light] = [colormap('ember'), colormap('ember', true)];
+  assertEquals(light[0]![3]! < dark[0]![3]!, true);
+  assertEquals(light[255]![3], 255);
+  assertEquals([isLight('#ffffff'), isLight('#f0f3fa'), isLight('#0f0f0f'), isLight('#131722'), isLight('nope')], [true, true, false, false, false]);
 });
 
 Deno.test('a colormap runs dark and faint to bright and solid', () => {

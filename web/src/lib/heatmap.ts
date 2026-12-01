@@ -183,8 +183,12 @@ export const COLORMAPS: Record<string, { name: string; stops: number[] }> = {
   mono: { name: 'Mono', stops: [0x222428, 0x3c4048, 0x5e646e, 0x8c929c, 0xc2c7ce, 0xffffff] },
 };
 
-/** A colormap's 256 colours, `[r, g, b, a]` each, the faint end see-through so it never buries a candle. */
-export function colormap(name: string): [number, number, number, number][] {
+/**
+ * A colormap's 256 colours, `[r, g, b, a]` each, the faint end see-through so it
+ * never buries a candle. On a light chart the faint end all but vanishes into the
+ * white, and only the walls stand solid: a dark ramp half-opaque on white is mud.
+ */
+export function colormap(name: string, light = false): [number, number, number, number][] {
   const stops = (COLORMAPS[name] ?? COLORMAPS.ember!).stops;
   const ch = (c: number, s: number) => (c >> s) & 255;
   return Array.from({ length: 256 }, (_, i) => {
@@ -194,12 +198,20 @@ export function colormap(name: string): [number, number, number, number][] {
     const f = at - j;
     const [a, b] = [stops[j]!, stops[j + 1]!];
     const mix = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * f);
-    return [mix(16), mix(8), mix(0), Math.round(255 * (0.45 + 0.55 * t))];
+    return [mix(16), mix(8), mix(0), Math.round(255 * (light ? 0.15 + 0.85 * t * t : 0.45 + 0.55 * t))];
   });
 }
 
 /** A colormap as ImageData words: bytes r, g, b, a in a little-endian word, backwards. */
-export const lutWords = (name: string): Uint32Array => Uint32Array.from(colormap(name), ([r, g, b, a]) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0);
+export const lutWords = (name: string, light = false): Uint32Array => Uint32Array.from(colormap(name, light), ([r, g, b, a]) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0);
+
+/** Whether a colour (`#rrggbb`) is a light one: a chart on it wants the heatmap's light colours. */
+export function isLight(hex: string): boolean {
+  const v = Number.parseInt(hex.replace('#', '').slice(0, 6), 16);
+  if (!Number.isFinite(v)) return false;
+  const [r, g, b] = [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140;
+}
 
 export const css = ([r, g, b, a]: [number, number, number, number]): string => `rgba(${r},${g},${b},${(a / 255).toFixed(2)})`;
 

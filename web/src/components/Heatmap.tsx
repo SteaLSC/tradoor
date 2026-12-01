@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
-import { colormap, COLORMAPS, css, HEAT_DEFAULTS, heatStep, lutWords, readHeat, sample, SAMPLE_MS, short, writeHeat, type HeatSettings } from '../lib/heatmap';
+import { colormap, COLORMAPS, css, HEAT_DEFAULTS, heatStep, isLight, lutWords, readHeat, sample, SAMPLE_MS, short, writeHeat, type HeatSettings } from '../lib/heatmap';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdFlow, releaseFlow } from '../lib/orderflow';
 import { catalog, type Product } from '../lib/api';
@@ -263,12 +263,14 @@ export function Heatmap(own: HeatmapProps) {
   createEffect(() => onCleanup(record(markets())));
   // The background is the heatmap's to paint under a see-through chart; a theme change reaches both.
   createEffect(() => send({ t: 'heat', id, bg: `${hex(props.background)}00` }));
-  const colors = () => colormap(settings().colormap);
+  /** A light chart takes the heatmap's light colours: the faint end fades into the white. */
+  const light = () => isLight(hex(props.background));
+  const colors = () => colormap(settings().colormap, light());
   /** The candles' colours, as the chart's theme has them now. */
   const candle = (name: 'bull' | 'bear') => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)?.value ?? (name === 'bull' ? '#a4c588' : '#d97161');
   /** The book now's colours, bids then asks: the candles' unless chosen. */
   const sides = (): [string, string] => [settings().bidColor || candle('bear'), settings().askColor || candle('bull')];
-  createEffect(() => post({ t: 'set', id, market: tapeKey(markets()), settings: settings(), lut: lutWords(settings().colormap), colors: colors().map(css), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
+  createEffect(() => post({ t: 'set', id, market: tapeKey(markets()), settings: settings(), lut: lutWords(settings().colormap, light()), colors: colors().map(css), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
   createEffect(() => {
     if (!settings().lens) setCell(null);
   });
