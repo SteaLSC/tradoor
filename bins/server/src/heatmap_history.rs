@@ -41,13 +41,16 @@ const EDGES: [f64; 6] = [0.2, 1.0, 2.0, 3.0, 4.0, 5.0];
 pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>) {
     tokio::spawn(async move {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(60)).build().unwrap_or_default();
-        // Clear of the server's own start, then a round every six hours: the archive puts each day up the day after.
+        // Clear of the server's own start, then a round every six hours; every hour while
+        // yesterday is not in yet, as the archive puts each day up some hours after it ends.
         sleep(Duration::from_secs(90)).await;
         loop {
             if let Err(e) = round(&pool, &http).await {
                 tracing::warn!(error = %e, "reading Binance's depth archive for the heatmap");
             }
-            sleep(Duration::from_secs(6 * 3_600)).await;
+            let yesterday = days_back(now_ms(), 0).next().unwrap_or(0);
+            let held = have(&pool, yesterday).await.unwrap_or(false);
+            sleep(Duration::from_secs(if held { 6 * 3_600 } else { 3_600 })).await;
         }
     });
 }
