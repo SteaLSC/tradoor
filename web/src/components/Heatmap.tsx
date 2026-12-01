@@ -16,6 +16,7 @@ import { useDismiss } from '../lib/dismiss';
 import { parseMarket, venueLabel, VENUES, type Venue } from '../lib/markets';
 import { resolveOther } from '../lib/other-markets';
 import { CHART_THEME } from '../lib/theme';
+import { recorderSettings } from '../lib/fp-settings';
 import { doc, marketOf, patchPanel, timeframeOf } from '../workspace/store';
 import type { ChartPanelState } from '../workspace/model';
 import { tfMs } from '../lib/timeframes';
@@ -260,6 +261,8 @@ export function Heatmap(own: HeatmapProps) {
     for (const v of venues) if (on) next.add(v); else next.delete(v);
     change({ exchanges: [...next].join(',') });
   };
+  // Kept in this browser as long as Settings, General keeps footprints.
+  createEffect(() => post({ t: 'keep', ...recorderSettings() }));
   createEffect(() => onCleanup(record(markets())));
   // The background is the heatmap's to paint under a see-through chart; a theme change reaches both.
   createEffect(() => send({ t: 'heat', id, bg: `${hex(props.background)}00` }));

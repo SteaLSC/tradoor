@@ -27,14 +27,14 @@
 //! heat_scratch() -> ptr               pixels chart_sync or chart_live wrote, STRIP × HEIGHT at most
 //! heat_out() -> ptr                   OUT f64: what the last call answered with
 //! heat_bytes(len) -> ptr              room for a server reply, inflated, before tape_history_in
-//! chunk_base/mid/has/data() -> ptr    a minute of 3 s columns, for the browser's database
 //! tape_new(ms) -> id, tape_free(id)   a tape of columns `ms` wide
 //! tape_put(id, time, step, base, mid) a sample from heat_input: its column is the book as it now stands
 //! tape_history_in(id, len, step) -> n the reply's columns, as wide as the tape's, behind what is held
 //! tape_newest/oldest/step(id)
-//! tape_chunk_out(id, k0)              the minute from 3 s column k0 into the chunk buffers
-//! tape_chunk_in(id, k0, step, over)   3 s columns from k0 into a tape of any width, behind the live column
-//!                                     unless `over`
+//! tape_pack(id, k0, n) -> len         3 s columns from k0 packed as the server packs them, at heat_bytes_at(),
+//!                                     for the browser's database
+//! tape_fine_in(id, len, step, over)   such packed 3 s columns (in heat_bytes) into a tape of any width,
+//!                                     behind the live column unless `over`
 //! chart_new(tape) -> id, chart_free(id), chart_tape(id, tape), chart_rebuild(id)
 //! chart_colormap(id)                  its colours from heat_lut
 //! chart_set(id, min, max, gamma, usd, group, sensitivity)   0 min or max: worked out; group: rows a cell (SD)
@@ -60,8 +60,6 @@ pub const COLUMNS: usize = 3_600;
 pub const ROWS: usize = 256;
 /// Rows of a chart's picture: room for the price to wander before it is made again.
 pub const HEIGHT: usize = ROWS * 2;
-/// Columns a record of the browser's database: a minute.
-pub const CHUNK: usize = 20;
 /// Columns coloured a call, at most.
 pub const STRIP: usize = 256;
 /// Room for what a call answers with: cells' values the most of it.
@@ -657,10 +655,6 @@ struct State {
     scratch: Vec<u32>,
     out: Vec<f64>,
     cells: Vec<f64>,
-    chunk_base: Vec<i32>,
-    chunk_mid: Vec<f64>,
-    chunk_has: Vec<u8>,
-    chunk_data: Vec<f32>,
 }
 
 thread_local! {
@@ -673,10 +667,6 @@ thread_local! {
         scratch: vec![0; STRIP * HEIGHT],
         out: vec![0.0; OUT],
         cells: Vec::with_capacity(LEVEL_SPAN as usize * ROWS),
-        chunk_base: vec![0; CHUNK],
-        chunk_mid: vec![0.0; CHUNK],
-        chunk_has: vec![0; CHUNK],
-        chunk_data: vec![0.0; CHUNK * ROWS],
     });
 }
 
@@ -706,10 +696,6 @@ ptr!(heat_input, input, f32);
 ptr!(heat_lut, lut, u32);
 ptr!(heat_scratch, scratch, u32);
 ptr!(heat_out, out, f64);
-ptr!(chunk_base, chunk_base, i32);
-ptr!(chunk_mid, chunk_mid, f64);
-ptr!(chunk_has, chunk_has, u8);
-ptr!(chunk_data, chunk_data, f32);
 
 /// Room for `len` bytes, kept for the next reply: it grows to the largest and stays.
 #[unsafe(no_mangle)]
@@ -789,40 +775,55 @@ pub extern "C" fn tape_step(id: u32) -> f64 {
     with_tape(id, 0.0, |t, _| t.step)
 }
 
+/// The 3 s columns from `k0`, `n` of them, as this browser keeps them: packed as the
+/// server packs its own (crates/codec heat), into the reply buffer. Their length, 0 for none held.
 #[unsafe(no_mangle)]
-pub extern "C" fn tape_chunk_out(id: u32, k0: f64) {
-    with_tape(id, (), |t, s| {
-        let k0 = k0 as i64;
-        for j in 0..CHUNK {
-            let k = k0 + j as i64;
-            let held = t.holds(k);
-            s.chunk_has[j] = u8::from(held);
-            s.chunk_base[j] = if held { t.base[slot(k)] } else { 0 };
-            s.chunk_mid[j] = if held { t.mid[slot(k)] } else { 0.0 };
-            let row = &mut s.chunk_data[j * ROWS..(j + 1) * ROWS];
-            if held { row.copy_from_slice(t.row(k)) } else { row.fill(0.0) }
+pub extern "C" fn tape_pack(id: u32, k0: f64, n: u32) -> u32 {
+    with_tape(id, 0, |t, s| {
+        let columns: Vec<tradoor_codec::heat::Column> = (k0 as i64..k0 as i64 + i64::from(n))
+            .filter(|&k| t.holds(k))
+            .map(|k| tradoor_codec::heat::Column { k, base: t.base_of(k), q: t.row(k).iter().map(|v| tradoor_codec::heat::quantize(f64::from(*v))).collect() })
+            .collect();
+        if columns.is_empty() {
+            return 0;
         }
-    });
+        s.bytes = tradoor_codec::heat::encode(&columns);
+        s.bytes.len() as u32
+    })
 }
 
-/// A minute kept from before into a tape of any width, the book at each column's last sample;
-/// never into the newest column held, which the live book owns, unless `over` (a tape's own
-/// minutes laid over another's). One sampled at other rows is passed over.
+/// The reply buffer's start, where tape_pack left its bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn tape_chunk_in(id: u32, k0: f64, step: f64, over: u32) {
-    with_tape(id, (), |t, s| {
+pub extern "C" fn heat_bytes_at() -> *const u8 {
+    S.with_borrow(|s| s.bytes.as_ptr())
+}
+
+/// 3 s columns this browser kept (as tape_pack packs them, in heat_bytes) into a tape of any
+/// width, the book at each column's last sample; never into the newest column held, which the
+/// live book owns, unless `over` (a tape's own laid over another's). Ones at other rows are
+/// passed over. The columns read, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tape_fine_in(id: u32, len: usize, step: f64, over: u32) -> f64 {
+    with_tape(id, -1.0, |t, s| {
+        let Some(columns) = tradoor_codec::heat::decode(&s.bytes[..len.min(s.bytes.len())]) else { return -1.0 };
         if t.step != 0.0 && t.step != step {
-            return;
+            return -1.0;
         }
         let newest = t.newest;
-        for j in (0..CHUNK).filter(|&j| s.chunk_has[j] == 1) {
-            let time = (k0 + j as f64) * SAMPLE_MS;
+        let mut sizes = [0f32; ROWS];
+        for c in &columns {
+            let time = c.k as f64 * SAMPLE_MS;
             if over == 0 && newest >= 0 && t.column_of(time) >= newest {
                 continue;
             }
-            t.sample(time, step, s.chunk_base[j], s.chunk_mid[j], &s.chunk_data[j * ROWS..(j + 1) * ROWS]);
+            for (v, q) in sizes.iter_mut().zip(&c.q) {
+                *v = tradoor_codec::heat::size_of(*q) as f32;
+            }
+            let mid = (c.base + (ROWS / 2) as i64) as f64 * step;
+            t.sample(time, step, c.base as i32, mid, &sizes);
         }
-    });
+        columns.len() as f64
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1098,22 +1099,28 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_goes_out_and_comes_back() {
+    fn what_this_browser_keeps_goes_out_packed_and_comes_back() {
         let a = tape_new(SAMPLE_MS);
         let b = tape_new(SAMPLE_MS);
         S.with_borrow_mut(|s| s.input.copy_from_slice(&column(10, 2.0)));
         tape_put(a, 40.0 * SAMPLE_MS, 25.0, 100, 1.0);
         tape_put(a, 43.0 * SAMPLE_MS, 25.0, 100, 1.0);
-        tape_chunk_out(a, 40.0);
-        tape_chunk_in(b, 40.0, 25.0, 0);
+        let len = tape_pack(a, 40.0, 1_200) as usize;
+        assert!(len > 0 && len < 4 * ROWS, "two columns, the second a handful of bytes: {len}");
+        let packed = S.with_borrow(|s| s.bytes.clone());
+        assert_eq!(tape_fine_in(b, len, 25.0, 0), 2.0);
         assert_eq!((tape_newest(b), tape_oldest(b), tape_step(b)), (43.0, 40.0, 25.0));
-        with_tape(b, (), |t, _| assert!(t.holds(40) && !t.holds(41) && t.at(43, 110) == 20.0));
+        with_tape(b, (), |t, _| assert!(t.holds(40) && !t.holds(41) && (t.at(43, 110) - 20.0).abs() < 0.5));
+        assert_eq!(tape_pack(a, 1_000.0, 20), 0, "none held: nothing");
         tape_free(a);
         assert_eq!(tape_new(SAMPLE_MS), a);
-        // Into a tape of minutes: the four columns are one, the book at the last of them.
+        // Into a tape of minutes: the columns are one, the book at the last of them.
         let m = tape_new(60_000.0);
-        tape_chunk_in(m, 40.0, 25.0, 0);
+        let at = heat_bytes(packed.len());
+        unsafe { std::ptr::copy_nonoverlapping(packed.as_ptr(), at, packed.len()) };
+        assert_eq!(tape_fine_in(m, packed.len(), 25.0, 0), 2.0);
         assert_eq!(tape_newest(m), 2.0);
-        with_tape(m, (), |t, _| assert_eq!(t.at(2, 110), 20.0));
+        with_tape(m, (), |t, _| assert!((t.at(2, 110) - 20.0).abs() < 0.5));
+        assert_eq!(tape_fine_in(m, packed.len(), 50.0, 0), -1.0, "another row height: passed over");
     }
 }

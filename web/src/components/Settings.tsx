@@ -523,12 +523,14 @@ function BrowserFootprints() {
   const remove = (market?: string) => {
     const what = market ? `${symbolOf(market)} (${venueLabel(market)})'s footprint` : 'every footprint';
     if (!confirm(`Delete ${what} recorded in this browser? This cannot be undone; the server's own markets are not touched.`)) return;
+    if (!market) void import('../engine/heat-store').then((h) => h.forgetHeat());
     void forgetRecorded(market).then(refresh);
   };
   return (
     <>
       <h3 class="set-sub">{tl('Footprints in this browser')}</h3>
       <p class="lead">{tl('For every market the server does not record, the footprint is recorded here, in this browser alone, while a chart shows it. Nothing is sent to the server, and another device keeps its own.')}</p>
+      <p class="lead">{tl('The order book heatmap is kept here by the same rule: recorded while a chart shows it, for as many days as below, so a reload picks up where it left off.')}</p>
       <div class="set-card">
         <Row label="Record" tip="Off, footprints show only for the markets the server records">
           <label class="set-check">
