@@ -1,5 +1,5 @@
 //! The order book heatmap before tradoor recorded it: Binance's own daily
-//! archive of its BTC perpetual's depth (data.binance.vision, `bookDepth`),
+//! archive of its BTC, ETH and SOL perpetuals' depth (data.binance.vision, `bookDepth`),
 //! drawn as bands behind the recorded columns (bins/server/src/heatmap.rs).
 //!
 //! The archive is coarse. About once a minute it gives the depth summed out
@@ -13,8 +13,8 @@
 //! Stored as columns a minute under a market of their own, so the recorded
 //! columns are never written over, and sent only where none were recorded.
 //! Newest first, from yesterday back to the first of January 2026 — the weeks
-//! a reader looks at soonest come in soonest — a day a request, a pause
-//! between, every day the archive has and this server has not yet read.
+//! a reader looks at soonest come in soonest — a file at a time, five seconds
+//! between, every market's day the archive has and this server has not yet read.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -28,11 +28,16 @@ use tradoor_core::time::{days_from_civil, iso_date, DAY};
 use tradoor_store::now_ms;
 
 use crate::dns::Doh;
-use crate::heatmap::{pack, MINUTE, STEP};
+use crate::heatmap::{pack, Market, MARKETS, MINUTE};
 
-/// The bands' market: the recorded one's, marked apart.
-pub(crate) const BANDS: &str = "binance-perp:BTCUSDT~bands";
-const ARCHIVE: &str = "https://data.binance.vision/data/futures/um/daily/bookDepth/BTCUSDT/BTCUSDT-bookDepth-";
+/// A market's bands, stored as the recorded market's name marked apart.
+pub(crate) fn bands(market: &str) -> String {
+    format!("{market}~bands")
+}
+
+const ARCHIVE: &str = "https://data.binance.vision/data/futures/um/daily/bookDepth/";
+/// The pause between two of the archive's files: slow, so Binance never sees more than a reader's pace.
+const PAUSE: Duration = Duration::from_secs(5);
 /// The first day read.
 const FROM: (i64, u32, u32) = (2026, 1, 1);
 /// The archive's band edges, in percent from the price.
@@ -49,29 +54,36 @@ pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>) {
                 tracing::warn!(error = %e, "reading Binance's depth archive for the heatmap");
             }
             let yesterday = days_back(now_ms(), 0).next().unwrap_or(0);
-            let held = have(&pool, yesterday).await.unwrap_or(false);
+            let mut held = true;
+            for m in MARKETS {
+                held &= have(&pool, m, yesterday).await.unwrap_or(false);
+            }
             sleep(Duration::from_secs(if held { 6 * 3_600 } else { 3_600 })).await;
         }
     });
 }
 
-/// Every day from yesterday back to FROM not yet read, one at a time.
+/// Every day from yesterday back to FROM not yet read, one file at a time: each
+/// day every market's, so all of them come back towards January together.
 async fn round(pool: &deadpool_postgres::Pool, http: &reqwest::Client) -> anyhow::Result<()> {
-    let (y, m, d) = FROM;
-    let first = days_from_civil(y, m, d) * DAY;
+    let (y, mo, d) = FROM;
+    let first = days_from_civil(y, mo, d) * DAY;
     let mut read = 0;
     for day in days_back(now_ms(), first) {
-        if !have(pool, day).await? {
-            match fetch(http, day).await {
+        for m in MARKETS {
+            if have(pool, m, day).await? {
+                continue;
+            }
+            match fetch(http, m, day).await {
                 Ok(Some(columns)) => {
-                    write(pool, &columns).await?;
+                    write(pool, m, &columns).await?;
                     read += 1;
                 }
                 // Not up yet, or never put up: tried again next round.
                 Ok(None) => {}
-                Err(e) => tracing::warn!(day = %iso_date(day), error = %e, "a day of Binance's depth archive"),
+                Err(e) => tracing::warn!(market = m.market, day = %iso_date(day), error = %e, "a day of Binance's depth archive"),
             }
-            sleep(Duration::from_secs(2)).await;
+            sleep(PAUSE).await;
         }
     }
     if read > 0 {
@@ -86,18 +98,18 @@ fn days_back(now: i64, first: i64) -> impl Iterator<Item = i64> {
     (1..).map(move |n| today - n * DAY).take_while(move |&day| day >= first)
 }
 
-async fn have(pool: &deadpool_postgres::Pool, day: i64) -> anyhow::Result<bool> {
+async fn have(pool: &deadpool_postgres::Pool, m: Market, day: i64) -> anyhow::Result<bool> {
     let row = pool
         .get()
         .await?
-        .query_one("SELECT EXISTS (SELECT 1 FROM heatmap_block WHERE market = $1 AND res = $2 AND start >= $3 AND start < $4)", &[&BANDS, &(MINUTE.ms as i32), &day, &(day + DAY)])
+        .query_one("SELECT EXISTS (SELECT 1 FROM heatmap_block WHERE market = $1 AND res = $2 AND start >= $3 AND start < $4)", &[&bands(m.market), &(MINUTE.ms as i32), &day, &(day + DAY)])
         .await?;
     Ok(row.get(0))
 }
 
 /// A day's file, checked against the checksum the archive publishes, as columns a minute; none where it is not up.
-async fn fetch(http: &reqwest::Client, day: i64) -> anyhow::Result<Option<Vec<Column>>> {
-    let url = format!("{ARCHIVE}{}.zip", iso_date(day));
+async fn fetch(http: &reqwest::Client, m: Market, day: i64) -> anyhow::Result<Option<Vec<Column>>> {
+    let url = format!("{ARCHIVE}{0}/{0}-bookDepth-{1}.zip", m.symbol, iso_date(day));
     let res = http.get(&url).send().await?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
@@ -110,7 +122,7 @@ async fn fetch(http: &reqwest::Client, day: i64) -> anyhow::Result<Option<Vec<Co
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip))?;
     let mut csv = String::new();
     archive.by_index(0)?.read_to_string(&mut csv)?;
-    Ok(Some(columns(&csv, day)))
+    Ok(Some(columns(&csv, day, m.step)))
 }
 
 /// `HH:MM:SS` into ms past midnight.
@@ -122,7 +134,7 @@ fn clock(t: &str) -> Option<i64> {
 
 /// The archive's rows, `2026-01-15 00:00:09,-5.00,4761.1,452485429.9`, as a column a
 /// minute: the last snapshot in each, its bands spread over rows of STEP.
-pub(crate) fn columns(csv: &str, day: i64) -> Vec<Column> {
+pub(crate) fn columns(csv: &str, day: i64, step: f64) -> Vec<Column> {
     // Snapshot time to percent (as hundredths) to depth and notional.
     let mut snaps: BTreeMap<i64, BTreeMap<i32, (f64, f64)>> = BTreeMap::new();
     for line in csv.lines() {
@@ -133,7 +145,7 @@ pub(crate) fn columns(csv: &str, day: i64) -> Vec<Column> {
     }
     let mut out: BTreeMap<i64, Column> = BTreeMap::new();
     for (at, snap) in snaps {
-        if let Some(c) = column(at.div_euclid(MINUTE.ms), &snap) {
+        if let Some(c) = column(at.div_euclid(MINUTE.ms), &snap, step) {
             out.insert(c.k, c);
         }
     }
@@ -141,7 +153,7 @@ pub(crate) fn columns(csv: &str, day: i64) -> Vec<Column> {
 }
 
 /// One snapshot as a column: each band's depth spread evenly over the rows it spans.
-fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>) -> Option<Column> {
+fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>, step: f64) -> Option<Column> {
     let at = |pct: f64| snap.get(&((pct * 100.0).round() as i32)).copied();
     let inner = EDGES.iter().find_map(|&e| Some((at(-e)?, at(e)?)));
     let (inner_bid, inner_ask) = inner?;
@@ -149,7 +161,7 @@ fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>) -> Option<Column> {
     if !(mid.is_finite() && mid > 0.0) {
         return None;
     }
-    let base = (mid / STEP).floor() as i64 - (ROWS / 2) as i64;
+    let base = (mid / step).floor() as i64 - (ROWS / 2) as i64;
     let mut sizes = [0f64; ROWS];
     for side in [1.0, -1.0] {
         let mut inner = (0.0, 0.0);
@@ -162,7 +174,7 @@ fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>) -> Option<Column> {
             let (lo, hi) = (near.min(far), near.max(far));
             let per_dollar = band / (hi - lo);
             for (r, size) in sizes.iter_mut().enumerate() {
-                let (row_lo, row_hi) = ((base + r as i64) as f64 * STEP, (base + r as i64 + 1) as f64 * STEP);
+                let (row_lo, row_hi) = ((base + r as i64) as f64 * step, (base + r as i64 + 1) as f64 * step);
                 let overlap = row_hi.min(hi) - row_lo.max(lo);
                 if overlap > 0.0 {
                     *size += per_dollar * overlap;
@@ -175,7 +187,7 @@ fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>) -> Option<Column> {
 }
 
 /// A day's columns into the minute blocks they fall in.
-async fn write(pool: &deadpool_postgres::Pool, columns: &[Column]) -> anyhow::Result<()> {
+async fn write(pool: &deadpool_postgres::Pool, m: Market, columns: &[Column]) -> anyhow::Result<()> {
     let mut blocks: BTreeMap<i64, Vec<Column>> = BTreeMap::new();
     for c in columns {
         blocks.entry(MINUTE.start(c.k)).or_default().push(c.clone());
@@ -186,7 +198,7 @@ async fn write(pool: &deadpool_postgres::Pool, columns: &[Column]) -> anyhow::Re
             .execute(
                 "INSERT INTO heatmap_block (market, res, start, step, data) VALUES ($1, $2, $3, $4, $5)
                  ON CONFLICT (market, res, start) DO UPDATE SET step = EXCLUDED.step, data = EXCLUDED.data",
-                &[&BANDS, &(MINUTE.ms as i32), &start, &STEP, &pack(&block)],
+                &[&bands(m.market), &(MINUTE.ms as i32), &start, &m.step, &pack(&block)],
             )
             .await?;
     }
@@ -196,6 +208,8 @@ async fn write(pool: &deadpool_postgres::Pool, columns: &[Column]) -> anyhow::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const STEP: f64 = 25.0;
 
     #[test]
     fn a_snapshot_becomes_bands_of_rows() {
@@ -207,7 +221,7 @@ mod tests {
             csv.push_str(&format!("2026-01-15 00:00:09,{pct:.2},{depth},{notional}\n"));
         }
         // A later snapshot in the same minute stands for it.
-        let cols = columns(&csv, day);
+        let cols = columns(&csv, day, STEP);
         assert_eq!(cols.len(), 1);
         let c = &cols[0];
         assert_eq!(c.k, day / 60_000);
@@ -228,7 +242,7 @@ mod tests {
         for (pct, depth) in [(-5, 400.0), (-4, 300.0), (-3, 200.0), (-2, 100.0), (-1, 60.0), (1, 40.0), (2, 90.0), (3, 150.0), (4, 250.0), (5, 300.0)] {
             csv.push_str(&format!("2026-01-01 00:00:09,{pct},{depth},{}\n", depth * 60_000.0));
         }
-        let cols = columns(&csv, 0);
+        let cols = columns(&csv, 0, STEP);
         assert_eq!(cols.len(), 1);
         // Within 1% on the bids, sixty coins over $600.
         let c = &cols[0];
@@ -247,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_without_the_inner_bands_is_passed_over() {
-        assert!(columns("2026-01-15 00:00:09,1.00,40,2400000\n", 0).is_empty());
+        assert!(columns("2026-01-15 00:00:09,1.00,40,2400000\n", 0, STEP).is_empty());
         assert_eq!(clock("12:34:56"), Some(45_296_000));
         assert_eq!(clock("12:34"), None);
     }
