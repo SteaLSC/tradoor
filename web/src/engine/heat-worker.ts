@@ -193,6 +193,9 @@ class Chart {
   private readonly live = new OffscreenCanvas(1, HEIGHT);
   private readonly lctx = this.live.getContext('2d')!;
   private levelsKey = '';
+  /** The engine's last view, as numbers joined, and whether anything changed since the last frame drawn. */
+  private viewKey = '';
+  private stale = true;
   market = '';
   /** The tape it shows: the market's, at the width its timeframe wants. */
   tape = -1;
@@ -215,7 +218,12 @@ class Chart {
   ) {
     this.ctx = canvas.getContext('2d')!;
     this.id = x!.chart_new(0);
+    // Drawn at once, in step with the frame the chart just drew — but only where something moved:
+    // a chart redrawn for a trade, its view the same, leaves the picture as it is.
     port.onmessage = (e: MessageEvent<number[]>) => {
+      const key = e.data.join();
+      if (key === this.viewKey && !this.stale) return;
+      this.viewKey = key;
       this.view = e.data;
       cancelAnimationFrame(this.frame);
       this.frame = 0;
@@ -250,6 +258,7 @@ class Chart {
 
   /** A frame at the next animation frame, however often it is asked for. */
   draw(): void {
+    this.stale = true;
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0;
       this.paint();
@@ -257,6 +266,7 @@ class Chart {
   }
 
   private paint(): void {
+    this.stale = false;
     const { ctx, dpr } = this;
     const [w, h] = [Math.round(this.width * dpr), Math.round(this.height * dpr)];
     if (w < 1 || h < 1 || !this.settings) return;
