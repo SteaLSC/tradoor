@@ -154,7 +154,9 @@ function tapeOf(market: string, ms: number): number {
     if (!res?.ok || !res.body) return;
     const bytes = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().catch(() => new ArrayBuffer(0)));
     if (!alive() || bytes.length === 0) return;
-    new Uint8Array(x!.memory.buffer, x!.heat_bytes(bytes.length), bytes.length).set(bytes);
+    // Room first, then the view: making room can grow the module's memory, and a view made before it would be of the old.
+    const at = x!.heat_bytes(bytes.length);
+    new Uint8Array(x!.memory.buffer, at, bytes.length).set(bytes);
     if (x!.tape_history_in(tape, bytes.length, step) > 0) filled();
   })();
   return tape;
