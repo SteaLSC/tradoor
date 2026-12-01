@@ -56,6 +56,8 @@ pub struct ChartEngine {
     text: text::TextLayer,
     /// The liquidation feed, on a 2D canvas over the other two.
     feed: text::TextLayer,
+    /// The feed's canvas holds nothing: an empty feed is not wiped and drawn again with every frame.
+    feed_blank: bool,
     /// The size it is shown at, to go back to after drawing a picture larger.
     size: (f32, f32, f32),
 }
@@ -72,7 +74,7 @@ impl ChartEngine {
         chart.set_char_width(text.char_width(chart.theme().font_px));
         let gl = if flat { gl::Surface::Flat(gl::Flat::new(gl_canvas)?) } else { gl::Surface::new(gl_canvas)? };
         chart.set_smooth_lines(matches!(gl, gl::Surface::Gpu(_)));
-        Ok(Self { chart, gl, text, feed, size: (0.0, 0.0, 1.0) })
+        Ok(Self { chart, gl, text, feed, size: (0.0, 0.0, 1.0), feed_blank: false })
     }
 
     /// The shapes' GPU context is back after the browser took it away: made
@@ -430,7 +432,13 @@ impl ChartEngine {
         }
         // Over a chart drawn anew, whose panes may have moved, or as a hit moves.
         if chart || self.chart.needs_feed(now) {
-            self.feed.draw_layer(self.chart.render_feed(now), true);
+            let frame = self.chart.render_feed(now);
+            let blank = frame.vertex_count() == 0 && frame.texts.is_empty() && frame.icons.is_empty();
+            // No hit to show, and none shown: the canvas is left as it is rather than wiped and drawn again.
+            if !(blank && self.feed_blank) {
+                self.feed.draw_layer(frame, true);
+            }
+            self.feed_blank = blank;
         }
         chart
     }
