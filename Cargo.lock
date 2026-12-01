@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-backfill"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-codec"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "flate2",
  "serde",
@@ -2653,25 +2653,25 @@ dependencies = [
 
 [[package]]
 name = "tradoor-core"
-version = "0.10.0"
+version = "0.10.1"
 
 [[package]]
 name = "tradoor-footprint-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "tradoor-core",
 ]
 
 [[package]]
 name = "tradoor-frost-script"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "tradoor-core",
 ]
 
 [[package]]
 name = "tradoor-frost-script-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "tradoor-core",
  "tradoor-frost-script",
@@ -2679,14 +2679,14 @@ dependencies = [
 
 [[package]]
 name = "tradoor-heatmap-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "tradoor-codec",
 ]
 
 [[package]]
 name = "tradoor-ingest"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "reqwest",
  "serde",
@@ -2702,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-recorder"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2718,14 +2718,14 @@ dependencies = [
 
 [[package]]
 name = "tradoor-render"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "tradoor-core",
 ]
 
 [[package]]
 name = "tradoor-server"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2755,7 +2755,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-store"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "refinery",
  "serde_json",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-trade"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "k256",
  "sha3",
@@ -2779,14 +2779,14 @@ dependencies = [
 
 [[package]]
 name = "tradoor-trade-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "tradoor-trade",
 ]
 
 [[package]]
 name = "tradoor-venues"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "tradoor-wasm"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "js-sys",
  "tradoor-codec",
