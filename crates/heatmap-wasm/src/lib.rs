@@ -74,6 +74,8 @@ const LEVEL_SPAN: i64 = 100;
 /// The book now against the right edge: its longest bar, and its summed depth at the deepest.
 const PROFILE_PX: f64 = 110.0;
 const DEPTH_PX: f64 = 160.0;
+/// Columns a cell's figure may take together, where one is too narrow to hold it.
+const MAX_CELL_SPAN: i64 = 12;
 /// A log scale is drawn in strips of this many rows, each straight enough.
 const LOG_STRIP: usize = 16;
 
@@ -511,28 +513,37 @@ impl Chart {
         n
     }
 
-    /// The cells drawn at least `min_w` × `min_h` on screen, for their values: x, y, w, h, size, colour.
+    /// The cells, for their values, where a row is drawn at least `min_h` tall: x, y, w, h, size,
+    /// colour. Columns narrower than `min_w` — a minute chart's three-second ones, say — are
+    /// taken a few together (up to MAX_CELL_SPAN), on fixed boundaries so the figures stand
+    /// still as the chart pans, each the book at its group's last column, as a wider column is.
     pub fn cell_ops(&self, tape: &Tape, min_w: f64, min_h: f64, out: &mut [f64]) -> usize {
         let Some(v) = self.view.filter(|_| self.built && tape.newest >= 0) else { return 0 };
         let (ms, step) = (tape.ms, tape.step);
-        let cw = v.x(ms) - v.x(0.0);
+        let column = v.x(ms) - v.x(0.0);
         let ch = (v.y(0.0) - v.y(step * self.group as f64)).abs();
-        if cw < min_w || ch < min_h {
+        let span = ((min_w / column.max(1e-9)).ceil() as i64).max(1);
+        if ch < min_h || span > MAX_CELL_SPAN {
             return 0;
         }
+        let cw = column * span as f64;
         let (lo, hi) = self.range();
-        let k0 = (tape.newest - COLS + 1).max(tape.column_of(v.time(0.0)));
+        let k0 = (tape.newest - COLS + 1).max(tape.column_of(v.time(0.0))).div_euclid(span) * span;
         let k1 = tape.newest.min(tape.column_of(v.time(v.w)));
         let (g_lo, g_hi) = ((v.price(v.foot) / step).floor() as i64, (v.price(0.0) / step).ceil() as i64);
         let mut col = Vec::with_capacity(ROWS);
         let mut n = 0;
-        for k in k0..=k1 {
-            self.cells(tape, k, &mut col);
+        let mut k = k0;
+        while k <= k1 {
+            let start = k;
+            k += span;
+            let Some(last) = (start..k).rev().find(|&j| tape.holds(j)) else { continue };
+            self.cells(tape, last, &mut col);
             for &(g0, s) in col.iter().filter(|c| c.0 + self.group > g_lo && c.0 <= g_hi) {
                 if (n + 1) * 6 > out.len() {
                     return n;
                 }
-                let (x0, y0) = (v.x(k as f64 * ms), v.y((g0 + self.group) as f64 * step));
+                let (x0, y0) = (v.x(start as f64 * ms), v.y((g0 + self.group) as f64 * step));
                 out[n * 6..(n + 1) * 6].copy_from_slice(&[x0, y0, cw, ch, s, f64::from(shade(s, lo, hi, self.gamma))]);
                 n += 1;
             }
@@ -1040,9 +1051,14 @@ mod tests {
         // On a chart 355 wide: bars to a seventh of it, the depth to a fifth.
         assert_eq!((wall[2], wall[4]), (355.0 * 0.14, 1.0), "the wall at $60,000 is the longest ask");
         assert!(cells.iter().all(|b| b[5] >= 355.0 * 0.8 - 1e-9 && b[5] <= 355.0));
-        // Cells big enough to write in.
-        assert!(c.cell_ops(&t, 5.0, 20.0, &mut out) > 0);
-        assert_eq!(c.cell_ops(&t, 50.0, 20.0, &mut out), 0);
+        // Cells big enough to write in; narrower columns taken a few together, each the last's book.
+        let one = c.cell_ops(&t, 5.0, 20.0, &mut out);
+        assert!(one > 0);
+        let together = c.cell_ops(&t, 30.0, 20.0, &mut out);
+        assert!(together > 0 && together < one, "{together} of {one}");
+        assert!(out[2] >= 30.0, "a group as wide as a figure: {}", out[2]);
+        assert_eq!(c.cell_ops(&t, 5_000.0, 20.0, &mut out), 0, "too many columns to a figure: none");
+        assert_eq!(c.cell_ops(&t, 5.0, 5_000.0, &mut out), 0, "rows too short: none");
         let v = c.view.unwrap();
         assert!(c.hover(&t, v.x(10_015.5 * SAMPLE_MS), v.y((2272.0 + 128.5) * 25.0), 5, &mut out));
         // 5 times, span, 5 prices, step, 25 sizes, 25 colours, mid: the middle cell is the wall.
