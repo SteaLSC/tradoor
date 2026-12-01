@@ -26,6 +26,10 @@ import { OtherMarkets } from './others';
 
 /** Closed bars a chart opens with: enough for EMA 200 to settle, with room to scroll. */
 const CHART_BARS = 1_500;
+/** The forming bar goes into the engine no oftener than this, however many trades move it. */
+const LIVE_MS = 100;
+/** And on a footprint chart, whose cells come no oftener than twice a second, four times. */
+const FOOTPRINT_LIVE_MS = 250;
 /**
  * A chart of 15 minutes or shorter keeps an open world: its engine holds only
  * the bars about the view — the newest few thousand, back to the week's open
@@ -239,6 +243,10 @@ class Slot {
   private live: Bar | null = null;
   /** A trade moved the forming bar since the last frame: it goes to the engine once a frame. */
   private liveDue = false;
+  /** When the forming bar last went into the engine. */
+  private liveAt = 0;
+  /** Footprint columns stand in for the candles: their cells change twice a second, and each frame writes hundreds of figures. */
+  footprint = false;
   /** A bar replay's cursor: bars opening from here on are hidden. Null when live. */
   private replayAt: number | null = null;
   /** The bars the engine holds, newest last, and what it holds at rest (see WINDOW_BARS). */
@@ -1289,7 +1297,7 @@ class Slot {
     }
   }
 
-  /** The forming bar as trades last moved it, into the engine: once a frame, and before a picture. */
+  /** The forming bar as trades last moved it, into the engine: before a picture, and from frames no oftener than LIVE_MS. */
   flushLive(): void {
     if (!this.liveDue) return;
     this.liveDue = false;
@@ -1297,7 +1305,12 @@ class Slot {
   }
 
   frame(now: number): void {
-    this.flushLive();
+    // Every trade drew the whole chart again to move the forming bar, some twenty times a second on BTC:
+    // ten is as smooth to read and half the drawing, which a slow laptop with two charts feels.
+    if (now - this.liveAt >= (this.footprint ? FOOTPRINT_LIVE_MS : LIVE_MS)) {
+      this.liveAt = now;
+      this.flushLive();
+    }
     this.narrow();
     if (this.engine.draw(now)) {
       const legend = this.engine.legend();
@@ -1675,6 +1688,7 @@ function handle(msg: ToWorker): void {
       break;
     }
     case 'footprintShown':
+      slot.footprint = msg.value;
       slot.engine.set_footprint_shown(msg.value);
       break;
     case 'footprintOptions':
