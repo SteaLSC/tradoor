@@ -7,13 +7,14 @@ use tradoor_core::indicators::Series;
 use tradoor_core::format::{format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
-use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone};
+use tradoor_core::indicators::bar_delta;
+use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price};
 use tradoor_core::time::DAY;
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
 
 use crate::color::Color;
-use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, MAX_POINTS};
+use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, Profile, MAX_POINTS};
 use crate::footprint;
 use crate::geometry::{logical_to_time, ribbon_runs, time_to_logical, visible_slice, RibbonRun};
 use crate::paint::{Align, Baseline, Frame, Rect};
@@ -2805,10 +2806,12 @@ impl Chart {
 
         // The drawing under the pointer, for what shows only on hover.
         let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));
+        let mut drawing_tags = Vec::new();
         for mut placed in self.drawings.iter().map(|d| (d, false)).chain(self.draft.iter().map(|d| (d, true))).filter_map(|(d, draft)| self.place(d, draft)) {
             placed.hovered = placed.shape.id.is_some() && placed.shape.id == hovered;
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
+            drawing_tags.extend(drawings::profile_tags(&placed, t));
         }
         f.clip(Some(price.plot));
 
@@ -2887,6 +2890,10 @@ impl Chart {
         }
         for tag in &tpo_tags {
             badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: format_price(tag.price, Some(p)), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None });
+        }
+        for (level, color) in drawing_tags {
+            let bg = color.with_alpha(255);
+            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: format_price(level, Some(p)), bg, fg: bg.contrast_text(), mark: None });
         }
         for a in &self.alerts {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
@@ -3378,14 +3385,18 @@ impl Chart {
             }
         }
         let fit = if shape.kind == DrawingKind::Regression && shape.points.len() >= 2 { self.regression(shape, &pane.scale) } else { None };
-        let series = match shape.kind {
+        let (series, bands) = match shape.kind {
             DrawingKind::AnchoredVwap => self.anchored_vwap(shape, &pane.scale),
-            DrawingKind::VolumeProfile if shape.points.len() >= 2 => self.volume_profile(shape, &pane.scale, &points),
-            DrawingKind::BarsPattern if shape.points.len() >= 3 => self.bars_pattern(shape, &pane.scale),
-            _ => Vec::new(),
+            DrawingKind::BarsPattern if shape.points.len() >= 3 => (self.bars_pattern(shape, &pane.scale), Vec::new()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let profile = match shape.kind {
+            DrawingKind::VolumeProfile if shape.points.len() >= 2 => self.volume_profile(shape, &pane.scale),
+            DrawingKind::AnchoredProfile => self.volume_profile(shape, &pane.scale),
+            _ => None,
         };
         let bar_px = self.time.bar_spacing as f32;
-        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px })
+        Some(Placed { shape, points, selected: !draft && shape.id.is_some() && shape.id == self.selected, draft, hovered: false, bars, scale: pane.scale, precision, last, plot: pane.plot, fit, series, bar_px, bands, profile })
     }
 
     /// A bars pattern's copy: each bar between its first two times, moved on as
@@ -3409,57 +3420,114 @@ impl Chart {
         out
     }
 
-    /// The VWAP from the anchor's bar to the newest, a point a bar, drawn only
-    /// where the chart shows it: the sums still start at the anchor.
-    fn anchored_vwap(&self, shape: &DrawingShape, scale: &PriceScale) -> Vec<(f32, f32, f32)> {
-        let Some(n) = self.total_bars().checked_sub(1) else { return Vec::new() };
-        let Some(at) = self.drawing_logical(shape, shape.points[0].time) else { return Vec::new() };
+    /// The VWAP from the anchor's bar to the newest, a point a bar, and its
+    /// bands beside it, drawn only where the chart shows them: the sums still
+    /// start at the anchor. Bands at multiples of the volume-weighted deviation
+    /// of price around it, or at percents of it, as the VWAP study draws them.
+    fn anchored_vwap(&self, shape: &DrawingShape, scale: &PriceScale) -> (Vec<(f32, f32, f32)>, Vec<[f32; 6]>) {
+        let Some(n) = self.total_bars().checked_sub(1) else { return (Vec::new(), Vec::new()) };
+        let Some(at) = self.drawing_logical(shape, shape.points[0].time) else { return (Vec::new(), Vec::new()) };
+        let style = &shape.style;
+        let multiples: Vec<Option<f64>> = style.vwap_bands().iter().map(|l| Some(l.value.abs()).filter(|_| l.on)).collect();
         let first = at.round().max(0.0) as usize;
         let (from, to) = (self.time.logical(0.0).floor().max(0.0) as usize, (self.time.logical(f64::from(self.width)).ceil().max(0.0) as usize).min(n));
-        let (mut pv, mut v) = (0.0, 0.0);
-        let mut out = Vec::new();
+        let (mut pv, mut squares, mut v) = (0.0, 0.0, 0.0);
+        let (mut out, mut bands) = (Vec::new(), Vec::new());
         for i in first..=to {
             let Some(b) = self.bar(i) else { break };
-            pv += (b.high + b.low + b.close) / 3.0 * b.volume;
+            let x = source_price(usize::from(style.source), [b.open, b.high, b.low, b.close, b.volume]);
+            pv += x * b.volume;
+            squares += x * x * b.volume;
             v += b.volume;
             if i + 1 >= from && v > 0.0 {
-                out.push((self.time.x(i as f64) as f32, scale.y(pv / v) as f32, 0.0));
+                let mid = pv / v;
+                let dev = (squares / v - mid * mid).max(0.0).sqrt();
+                let y = |k: f64| scale.y(if style.band_percent { mid * (1.0 + k / 100.0) } else { mid + k * dev }) as f32;
+                let mut row = [f32::NAN; 6];
+                for (j, k) in multiples.iter().enumerate().take(3) {
+                    if let Some(k) = k {
+                        (row[2 * j], row[2 * j + 1]) = (y(*k), y(-*k));
+                    }
+                }
+                out.push((self.time.x(i as f64) as f32, scale.y(mid) as f32, 0.0));
+                bands.push(row);
             }
         }
-        out
+        (out, bands)
     }
 
-    /// The volume traded between a profile's two times in rows of price, each
-    /// bar's spread evenly over its range; the busiest row first.
-    fn volume_profile(&self, shape: &DrawingShape, scale: &PriceScale, at: &[(f32, f32)]) -> Vec<(f32, f32, f32)> {
-        const ROWS: usize = 24;
-        let (Some(la), Some(lb)) = (self.drawing_logical(shape, shape.points[0].time), self.drawing_logical(shape, shape.points[1].time)) else { return Vec::new() };
-        let last = self.total_bars().saturating_sub(1) as f64;
-        let (i0, i1) = (la.min(lb).ceil().max(0.0) as usize, la.max(lb).floor().min(last) as usize);
-        let bars: Vec<_> = (i0..=i1).filter_map(|i| self.bar(i)).collect();
-        let (Some(lo), Some(hi)) = (bars.iter().map(|b| b.low).reduce(f64::min), bars.iter().map(|b| b.high).reduce(f64::max)) else { return Vec::new() };
-        if hi <= lo {
-            return Vec::new();
+    /// The volume traded between a profile's two times, or from its anchor to
+    /// the newest bar, in rows of price: each bar's spread evenly over its range
+    /// and split into buying and selling by its taker flow, or by where it
+    /// closed in its range where the exchange gives none. With the POC and value
+    /// area of the whole, and as they stood at each bar when those are drawn.
+    fn volume_profile(&self, shape: &DrawingShape, scale: &PriceScale) -> Option<Profile> {
+        const MOST_ROWS: usize = 1000;
+        let style = &shape.style.profile;
+        let last = self.total_bars().checked_sub(1)?;
+        let la = self.drawing_logical(shape, shape.points[0].time)?;
+        let lb = match shape.points.get(1) {
+            Some(p) if shape.kind == DrawingKind::VolumeProfile => self.drawing_logical(shape, p.time)?,
+            _ => last as f64,
+        };
+        let (i0, i1) = (la.min(lb).ceil().max(0.0) as usize, (la.max(lb).floor().max(0.0) as usize).min(last));
+        let bars: Vec<(Bar, f64)> = (i0..=i1)
+            .filter_map(|i| {
+                let b = self.bar(i)?;
+                let taker = self.candles.get(i).and_then(|c| c.taker_buy).filter(|_| !b.live);
+                Some((b, bar_delta(b.volume, taker, b.high, b.low, b.close).0))
+            })
+            .collect();
+        let lo = bars.iter().map(|b| b.0.low).reduce(f64::min)?;
+        let hi = bars.iter().map(|b| b.0.high).reduce(f64::max)?;
+        if !(hi > lo) {
+            return None;
         }
-        let step = (hi - lo) / ROWS as f64;
-        let mut vol = [0.0f64; ROWS];
-        for b in &bars {
-            let span = (b.high - b.low).max(step * 1e-6);
-            for (r, cell) in vol.iter_mut().enumerate() {
-                let (bot, top) = (lo + step * r as f64, lo + step * (r + 1) as f64);
-                let overlap = (b.high.min(top) - b.low.max(bot)).max(0.0);
-                *cell += b.volume * if b.high > b.low { overlap / span } else if b.low >= bot && b.low < top { 1.0 } else { 0.0 };
+        let (lo, step) = if style.by_ticks {
+            let tick = 10f64.powi(-(self.precision() as i32)) * f64::from(style.rows);
+            let step = tick.max((hi - lo) / MOST_ROWS as f64);
+            ((lo / step).floor() * step, step)
+        } else {
+            (lo, (hi - lo) / f64::from(style.rows))
+        };
+        let rows = (((hi - lo) / step).ceil() as usize).clamp(1, MOST_ROWS);
+        let (mut buy, mut sell, mut total) = (vec![0.0f64; rows], vec![0.0f64; rows], vec![0.0f64; rows]);
+        let row_of = |p: f64| (((p - lo) / step).floor().max(0.0) as usize).min(rows - 1);
+        let developing = style.dev_poc.on || style.dev_va.on;
+        let mid_y = |r: usize| scale.y(lo + step * (r as f64 + 0.5)) as f32;
+        let mut path = Vec::new();
+        for (k, (b, delta)) in bars.iter().enumerate() {
+            let bought = if b.volume > 0.0 { ((b.volume + delta) / 2.0).within(0.0, b.volume) / b.volume } else { 0.0 };
+            let (r0, r1) = (row_of(b.low), row_of(b.high));
+            let span = b.high - b.low;
+            for r in r0..=r1 {
+                let share = if span > 0.0 { ((b.high.min(lo + step * (r + 1) as f64) - b.low.max(lo + step * r as f64)).max(0.0)) / span } else { 1.0 };
+                let v = b.volume * share;
+                buy[r] += v * bought;
+                sell[r] += v * (1.0 - bought);
+                total[r] += v;
+            }
+            if developing {
+                let poc = (0..rows).fold(0, |m, r| if total[r] > total[m] { r } else { m });
+                let (va_lo, va_hi) = value_area(&total, poc, style.value_area);
+                path.push((self.time.x((i0 + k) as f64) as f32, mid_y(poc), scale.y(lo + step * (va_hi + 1) as f64) as f32, scale.y(lo + step * va_lo as f64) as f32));
             }
         }
-        let most = vol.iter().copied().fold(0.0, f64::max);
-        if most <= 0.0 {
-            return Vec::new();
+        if total.iter().all(|v| *v <= 0.0) {
+            return None;
         }
-        let reach = (at[0].0 - at[1].0).abs() * 0.7;
-        let mut rows: Vec<(f32, f32, f32)> = (0..ROWS).map(|r| (scale.y(lo + step * (r + 1) as f64) as f32, scale.y(lo + step * r as f64) as f32, (vol[r] / most) as f32 * reach)).collect();
-        let poc = (0..ROWS).fold(0, |m, r| if vol[r] > vol[m] { r } else { m });
-        rows.swap(0, poc);
-        rows
+        let poc = (0..rows).fold(0, |m, r| if total[r] > total[m] { r } else { m });
+        let va = value_area(&total, poc, style.value_area);
+        let (x0, x1) = (self.time.x(la) as f32, self.time.x(lb) as f32);
+        Some(Profile {
+            rows: (0..rows).map(|r| (scale.y(lo + step * (r + 1) as f64) as f32, scale.y(lo + step * r as f64) as f32, buy[r], sell[r])).collect(),
+            poc,
+            va,
+            x0: x0.min(x1),
+            x1: x0.max(x1),
+            developing: path,
+            levels: [lo + step * (poc as f64 + 0.5), lo + step * (va.1 + 1) as f64, lo + step * va.0 as f64],
+        })
     }
 
     /// The closes between a regression's two times fitted to a line, and the
@@ -6179,17 +6247,51 @@ mod tests {
     }
 
     #[test]
-    fn an_anchored_vwap_runs_from_its_bar_and_a_profile_puts_its_busiest_row_first() {
+    fn an_anchored_vwap_runs_from_its_bar_with_its_first_band_on() {
         let mut c = chart();
         let anchor = c.anchor_at(200.0, 300.0).unwrap();
-        let (a, b) = (c.anchor_at(150.0, 300.0).unwrap(), c.anchor_at(450.0, 300.0).unwrap());
-        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::AnchoredVwap, vec![anchor]), DrawingShape::new(Some(2), DrawingKind::VolumeProfile, vec![a, b])]);
+        let mut wide = DrawingShape::new(Some(2), DrawingKind::AnchoredVwap, vec![anchor]);
+        wide.style = DrawingStyle::from_pairs([("bands", "1,1|2,1|3,0"), ("bandMode", "pct"), ("source", "4")]);
+        c.set_drawings(vec![DrawingShape::new(Some(1), DrawingKind::AnchoredVwap, vec![anchor]), wide]);
         let vwap = c.place(&c.drawings[0], false).unwrap();
         assert!(vwap.series.len() > 2 && (vwap.series[0].0 - 200.0).abs() < c.time.bar_spacing as f32, "from its bar: {:?}", vwap.series.first());
-        let profile = c.place(&c.drawings[1], false).unwrap();
-        assert_eq!(profile.series.len(), 24);
-        assert!(profile.series.iter().all(|r| r.2 <= profile.series[0].2 + 0.01), "the point of control is the longest row");
-        assert!((profile.series[0].2 - 300.0 * 0.7).abs() < 0.5);
+        assert_eq!(vwap.bands.len(), vwap.series.len());
+        let last = vwap.bands.last().unwrap();
+        assert!(last[0] <= vwap.series.last().unwrap().1 && last[1] >= vwap.series.last().unwrap().1, "the first band either side: {last:?}");
+        assert!(last[2].is_nan() && last[4].is_nan(), "the others off");
+        let wide = c.place(&c.drawings[1], false).unwrap();
+        let (mid, row) = (wide.series.last().unwrap().1, wide.bands.last().unwrap());
+        let one = c.panes[0].scale.price(f64::from(mid)) * 0.01;
+        assert!((c.panes[0].scale.price(f64::from(row[0])) - c.panes[0].scale.price(f64::from(mid)) - one).abs() < one * 0.05, "a percent out");
+        assert!(row[2] < row[0] && row[5].is_nan(), "the second wider, the third off: {row:?}");
+    }
+
+    #[test]
+    fn a_profile_counts_its_rows_its_value_area_and_its_delta() {
+        let mut c = chart();
+        let (a, b) = (c.anchor_at(150.0, 300.0).unwrap(), c.anchor_at(450.0, 300.0).unwrap());
+        let mut fine = DrawingShape::new(Some(3), DrawingKind::VolumeProfile, vec![a, b]);
+        fine.style = DrawingStyle::from_pairs([("rows", "200"), ("volume", "delta"), ("valueArea", "50"), ("devPoc", "1")]);
+        c.set_drawings(vec![DrawingShape::new(Some(2), DrawingKind::VolumeProfile, vec![a, b]), fine, DrawingShape::new(Some(4), DrawingKind::AnchoredProfile, vec![a])]);
+        let profile = c.place(&c.drawings[0], false).unwrap().profile.unwrap();
+        assert_eq!(profile.rows.len(), 24);
+        let total = |r: &(f32, f32, f64, f64)| r.2 + r.3;
+        assert!(profile.rows.iter().all(|r| total(r) <= total(&profile.rows[profile.poc]) + 1e-9), "the point of control is the busiest row");
+        assert!(profile.va.0 <= profile.poc && profile.poc <= profile.va.1);
+        assert!((profile.x0 - 150.0).abs() < 1.0 && (profile.x1 - 450.0).abs() < 1.0);
+        assert!(profile.rows[0].0 < profile.rows[0].1 && profile.rows[1].1 <= profile.rows[0].1, "low rows first, each top above its bottom");
+        assert!(profile.developing.is_empty(), "worked out only when drawn");
+        let fine = c.place(&c.drawings[1], false).unwrap().profile.unwrap();
+        assert_eq!(fine.rows.len(), 200, "thinner rows when asked for more");
+        assert!(!fine.developing.is_empty());
+        let (whole, va) = (fine.rows.iter().map(total).sum::<f64>(), fine.rows[fine.va.0..=fine.va.1].iter().map(total).sum::<f64>());
+        assert!(va >= whole * 0.5 && va < whole * 0.9, "half the volume in the value area: {va} of {whole}");
+        let anchored = c.place(&c.drawings[2], false).unwrap().profile.unwrap();
+        assert!((anchored.x0 - 150.0).abs() < 1.0 && anchored.x1 > 450.0, "from its anchor to the newest bar");
+        let theme = Theme::default();
+        let tags = drawings::profile_tags(&c.place(&c.drawings[2], false).unwrap(), &theme);
+        assert_eq!(tags.len(), 1, "its POC on the price scale");
+        assert!(drawings::profile_tags(&c.place(&c.drawings[0], false).unwrap(), &theme).is_empty(), "a fixed range one keeps off it unless asked");
     }
 
     #[test]
