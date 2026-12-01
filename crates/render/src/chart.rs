@@ -581,6 +581,8 @@ pub struct Chart {
     footprint_options: footprint::Options,
     /// How tall a row of the footprint's table stands.
     footprint_table_row: f32,
+    /// The highest and lowest price of every bar held, worked out once the bars change.
+    extent: Option<(f64, f64)>,
     precision: usize,
     precision_override: Option<usize>,
     engine: EngineSeries,
@@ -688,6 +690,7 @@ impl Chart {
             footprint_shown: false,
             footprint_options: footprint::Options::default(),
             footprint_table_row: footprint::TABLE_ROW,
+            extent: None,
             precision: 2,
             precision_override: None,
             engine: engine_series_with(&[], Styles::default().lengths()),
@@ -826,6 +829,7 @@ impl Chart {
     pub fn set_candles(&mut self, candles: Vec<Candle>) {
         let old_first = self.candles.first().map(|c| c.open_time);
         self.candles = candles;
+        self.extent = None;
         self.times = self.candles.iter().map(|c| c.open_time as f64).collect();
         if let (Some(live), Some(last)) = (self.live, self.candles.last()) {
             if live.open_time <= last.open_time {
@@ -1905,7 +1909,8 @@ impl Chart {
         }
 
         let p = self.precision();
-        let (hi, lo) = self.candles.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(h, l), c| (h.max(c.high), l.min(c.low)));
+        // The highest and lowest of every bar held, for the axis's width: found when the bars change, not each frame.
+        let (hi, lo) = *self.extent.get_or_insert_with(|| self.candles.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(h, l), c| (h.max(c.high), l.min(c.low))));
         let widest = [format_price(hi, Some(p)), format_price(lo, Some(p)), "100.00".to_string()].iter().map(String::len).max().unwrap_or(6);
         self.axis_width = (widest as f32 * self.char_width + 18.0).max(MIN_AXIS_WIDTH).min(self.width * 0.45);
         let plot_w = (self.width - self.axis_width).max(10.0);
