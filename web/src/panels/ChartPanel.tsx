@@ -18,10 +18,9 @@ import { before, DrawingHistory, type DrawingChange, type DrawingRef, type Step 
 import { captureChart } from '../lib/capture';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
-import { fetchFootprint, flatten, foldMinutes, fromHours, recordedMarkets, SeenBars, type Levels, type Minute } from '../lib/footprint';
+import type { Levels, Minute } from '../lib/footprint';
 import { formulaOf, formulaRuns } from '../lib/formulas';
-import { replayFootprint, REPLAY_SPEEDS, REPLAY_STEPS } from '../lib/replay';
-import { recordable, recorderSettings } from '../lib/fp-settings';
+import { recordable, recordedMarkets, recorderSettings } from '../lib/fp-settings';
 /** The recorder, the trade streams and the minute book: a chunk of its own, loaded when a chart needs one (lib/fp-kit). */
 type FpKit = typeof import('../lib/fp-kit');
 import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES } from '../workspace/model';
@@ -46,6 +45,18 @@ import { behindMaximized, doc, marketOf, maximized, patchPanel, setPanelMarket, 
 import { tl, tlf } from '../lib/i18n';
 
 // Drawing settings load when a drawing is first selected: nobody needs them to see a chart.
+/** Steps a second a replay can play at. */
+const REPLAY_SPEEDS = [0.5, 1, 2, 3, 5, 10];
+
+/** The steps shorter than a chart's own bar, where its base bars are short enough. */
+const REPLAY_STEPS = [
+  { label: '1m', ms: 60_000 },
+  { label: '5m', ms: 300_000 },
+  { label: '15m', ms: 900_000 },
+  { label: '1h', ms: 3_600_000 },
+  { label: '4h', ms: 14_400_000 },
+  { label: '1D', ms: 86_400_000 },
+];
 const LiveEntry = lazy(() => import('../trade/LiveEntry'));
 const DrawingSettings = lazy(() => import('../components/DrawingSettings').then((m) => ({ default: m.DrawingSettings })));
 const StudySettings = lazy(() => import('../components/StudySettings').then((m) => ({ default: m.StudySettings })));
@@ -344,7 +355,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** The footprint comes from this browser's own recordings, not the server's. */
   const browserFootprint = () => !recorded().has(market()) && recorderSettings().on && recordable(market());
   /** Whether this market's footprint can be asked for at all. */
-  const footprintable = () => recorded().has(market()) || browserFootprint();
+  // Footprints are kept by the minute: a seconds bar has none of its own.
+  const footprintable = () => tfMs(timeframe()) >= 60_000 && (recorded().has(market()) || browserFootprint());
   // Every chart's market recorded here while it is open, so its footprint is there when asked for.
   createEffect(() => {
     const k = kit();
@@ -481,15 +493,15 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       // Bars either side of the cursor, asked for ahead of it: a replay's next
       // bar is drawn at once, and none past the cursor ever reach the chart.
       const browser = browserFootprint();
-      const hours = fromHours(barMs);
+      const hours = k.fromHours(barMs);
       const days = flow ? 30 : Math.min(7, Math.max(1, Math.round((barMs * 400) / 86_400_000)));
-      const feed = replayFootprint(
+      const feed = k.replayFootprint(
         {
           back: browser ? Infinity : hours ? (flow ? 1_000 : 400) * barMs : days * 86_400_000,
           ahead: browser ? Infinity : hours ? 200 * barMs : 86_400_000,
           bars: browser
             ? () => k.recordedFootprint(market_, barMs, Date.now() - recorderSettings().days * 86_400_000, settings)
-            : (from, to) => fetchFootprint(market_, barMs, from, to, settings, Math.ceil((to - from) / 86_400_000) + 1),
+            : (from, to) => k.fetchFootprint(market_, barMs, from, to, settings, Math.ceil((to - from) / 86_400_000) + 1),
           tick: browser ? 0 : (recorded().get(market_) ?? 0),
           minutes: (from, to) => api.footprint(market_, from, to).then((a) => a.bars.map((b) => ({ at: b.at, levels: b.levels }))),
         },
@@ -497,7 +509,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         settings,
         (bars, grid, fitted, any) => {
           fpBars = bars;
-          send({ t: 'footprint', id: sid, flat: flatten(bars), grid, fitted });
+          send({ t: 'footprint', id: sid, flat: k.flatten(bars), grid, fitted });
           setFpNone(!any);
           setFpLoading(false);
           setFpSince(bars.find((b) => b.levels.length > 0)?.time ?? null);
@@ -534,7 +546,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           for (const bar of fp.bars) held.set(bar.time, bar);
           const bars = [...held.values()].sort((a, b) => a.time - b.time);
           fpBars = bars;
-          send({ t: 'footprint', id: sid, flat: flatten(bars), grid: fp.grid, fitted: fp.fitted });
+          send({ t: 'footprint', id: sid, flat: k.flatten(bars), grid: fp.grid, fitted: fp.fitted });
           setFpSince(bars.find((b) => b.levels.length > 0)?.time ?? null);
         } else send({ t: 'footprint', id: sid, flat: new Float64Array(), grid: 0, fitted: true });
         setFpLoading(false);
@@ -559,7 +571,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     // Hours and days come from the history the server keeps: four hundred bars of
     // it. Shorter bars are minutes, which it keeps a month, and a week is plenty —
     // for a footprint; TPO profiles reach back further, as far as the month goes.
-    const hours = fromHours(barMs);
+    const hours = k.fromHours(barMs);
     const days = flow ? 30 : Math.min(7, Math.max(1, Math.round((barMs * 400) / 86_400_000)));
     const from = hours ? to - (flow ? 1_000 : 400) * barMs : to - days * 86_400_000;
     let dropped = false;
@@ -576,7 +588,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     const book = !flow && tick > 0 ? new k.MinuteBook(tick, Date.now()) : null;
     let barMinutes: Minute[] = [];
     let lastServer = 0;
-    const seen = new SeenBars(barMs);
+    const seen = new k.SeenBars(barMs);
     const filled = flow ? null : k.filledOver(market_, barMs, settings, tick, () => draw());
     const draw = () => {
       if (dropped) return;
@@ -585,7 +597,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         const barStart = Math.floor(Date.now() / barMs) * barMs;
         const since = [...book.minutes].filter(([at]) => at > lastServer && at >= barStart).map(([at, levels]) => k.toMinute(at, levels, tick));
         const minutes = [...barMinutes.filter((m) => m.at >= barStart), ...since];
-        const bar = minutes.length > 0 ? foldMinutes(minutes, tick, barMs, settings, Math.max(1, Math.round(grid / tick))).bars.find((b) => b.time === barStart) : undefined;
+        const bar = minutes.length > 0 ? k.foldMinutes(minutes, tick, barMs, settings, Math.max(1, Math.round(grid / tick))).bars.find((b) => b.time === barStart) : undefined;
         bars = seen.over(shown, bar, barStart);
       }
       if (filled) bars = filled.over(bars, grid);
@@ -594,7 +606,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       // twice a second, days of them were copied for the one bar under way.
       let same = 0;
       if (grid === sentGrid && fitted === sentFitted) while (same < bars.length && same < sent.length && bars[same] === sent[same]) same += 1;
-      const flat = flatten(bars.slice(same));
+      const flat = k.flatten(bars.slice(same));
       send({ t: 'footprint', id: sid, flat, grid, fitted, keep: sentAt[same] ?? 0 }, [flat.buffer]);
       sentAt.length = same + 1;
       for (let i = same; i < bars.length; i++) sentAt[i + 1] = sentAt[i]! + 4 + 3 * bars[i]!.levels.length;
@@ -608,7 +620,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     // The rows' grouping the last whole load fitted: a refresh folds its few bars onto the same grid.
     let by = 0;
     const load = (span: number, asked = Date.now()) =>
-      fetchFootprint(market_, barMs, span === days ? from : asked - span * 86_400_000, asked, settings, span).then(
+      k.fetchFootprint(market_, barMs, span === days ? from : asked - span * 86_400_000, asked, settings, span).then(
         (fp) => {
           if (dropped) return;
           if ('by' in fp && typeof fp.by === 'number') by = fp.by;
@@ -636,7 +648,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       const since = Math.floor(asked / barMs) * barMs - barMs;
       const answer = await api.footprint(market_, since, asked).catch(() => null);
       if (!answer || dropped || by === 0) return;
-      const fresh = foldMinutes(answer.bars.map((b) => ({ at: b.at, levels: b.levels })), answer.tick > 0 ? answer.tick : grid / by, barMs, settings, by).bars;
+      const fresh = k.foldMinutes(answer.bars.map((b) => ({ at: b.at, levels: b.levels })), answer.tick > 0 ? answer.tick : grid / by, barMs, settings, by).bars;
       const kept = new Map(shown.map((b) => [b.time, b] as const));
       for (const bar of fresh) kept.set(bar.time, bar);
       shown = [...kept.values()].sort((a, b) => a.time - b.time);
@@ -2609,7 +2621,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         </Show>
         <span class="spacer" />
         <Show when={status().error}>{(err) => <span class="warn" data-tip={err()}>▲ {err()} · </span>}</Show>
-        <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : 'Candles from the exchange; this market is not archived here'}>
+        <span class="dim num bars-info" data-tip={status().source === 'archive' ? 'Stored history, with the exchange filling the newest bars' : status().source === 'ratio' ? 'One market priced in the other: each bar of the first divided by the same bar of the second' : status().source === 'trades' ? 'Built from live trades, the last two hours at most' : 'Candles from the exchange; this market is not archived here'}>
           {status().loading ? 'loading… · ' : ''}
           {status().bars.toLocaleString('en-US')} {tl('bars')}{status().source ? ` · ${status().source}` : ''} · {zoneLabel()}
         </span>

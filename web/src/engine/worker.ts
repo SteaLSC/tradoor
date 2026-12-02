@@ -5,12 +5,14 @@
  */
 import init, { ChartEngine, LiveFeedEngine, bar_start, fold_candles, indicator_values, profile_spec, study_catalog, timeframe_info } from '../wasm/pkg/tradoor_wasm.js';
 import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
+import secondsUrl from './seconds.ts?worker&url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { PERP_MARKS, markIndex } from '../lib/mark-order';
 import { parseMarket, ratioLegs, type MarketRef } from '../lib/markets';
 import { concatCols, emptyCols, formingRows, intervalMs, lowerBound, openSeries, rangeCols, sameCols, sliceCols, type CandleSeries, type Cols, type Series } from './history';
 import type { RatioSeries } from './ratio';
+import type { TradeSeries } from './seconds';
 import { lacksUtcOf, marketInterval } from './intervals';
 import { nativeOf } from '../lib/native';
 import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, FromWorker, IndicatorValues, PointerKind, StrategyDrawing, StudyDefinition, ToWorker } from './protocol';
@@ -177,6 +179,13 @@ const baseBars = (series: CandleSeries, tf: TfInfo, bars: number): number =>
 /** A chart's candles: one market's series, or one market priced in another. */
 async function openChartSeries(market: string, tf: TfInfo): Promise<CandleSeries> {
   const legs = ratioLegs(market);
+  // Seconds: Binance spot serves them back like any other length; anywhere else they are built from trades.
+  if (tf.base === '1s' && (legs || parseMarket(market)?.venue !== 'binance-spot')) {
+    if (legs) throw new Error('seconds are built from one market’s own trades, not a ratio');
+    // A file of its own, fetched with the first seconds chart: inlined, every visitor's worker carried it.
+    await import(/* @vite-ignore */ secondsUrl);
+    return (self as unknown as { tradoorSeconds: typeof import('./seconds').openTrades }).tradoorSeconds(market);
+  }
   if (!legs) return openSeries(market, tf.base, tf.interval);
   const [a, b] = await Promise.all(legs.map((leg) => openSeries(leg, tf.base, tf.interval)));
   const fold = (c: Cols) => fold_candles(tf.timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.buy, Date.now()) as unknown as Cols;
@@ -267,6 +276,8 @@ class Slot {
   private priceTimer: ReturnType<typeof setTimeout> | undefined;
   /** Waiting on the first candles of a market just chosen. */
   private fresh = false;
+  /** The chart opened with no bars, and its view has not been set on any yet. */
+  private unviewed = false;
   /** The closed bars of the market chosen are drawn: until they are, the
    *  forming bar waits, for the chart on screen is still the last market's. */
   private candlesIn = false;
@@ -800,7 +811,7 @@ class Slot {
    */
   private seed(gen: number, tf: TfInfo): void {
     const ref = parseMarket(this.market);
-    if (!ref || ratioLegs(this.market)) return;
+    if (!ref || ratioLegs(this.market) || this.series?.source === 'trades') return;
     const feed = (this.feed ??= new LiveFeedEngine(this.timeframe));
     const start = bar_start(this.timeframe, Date.now());
     void formingRows(this.market, marketInterval(this.market, ref.venue, tf.live), start)
@@ -869,7 +880,8 @@ class Slot {
   /** The bars the engine holds at rest: see WINDOW_BARS. */
   private restWindow(tf: TfInfo): number {
     if (tf.barMs > WINDOW_MAX_BAR_MS) return Number.POSITIVE_INFINITY;
-    const sinceMonday = Math.ceil((((this.replayAt ?? Date.now()) - MONDAY_MS) % WEEK_MS) / tf.barMs);
+    // Seconds keep no week: a week of them would be 600,000 bars.
+    const sinceMonday = tf.barMs < 60_000 ? 0 : Math.ceil((((this.replayAt ?? Date.now()) - MONDAY_MS) % WEEK_MS) / tf.barMs);
     return Math.max(WINDOW_BARS, this.bars, this.depth, sinceMonday + 100);
   }
 
@@ -911,7 +923,12 @@ class Slot {
       // is loaded too: the message says so, under the forming bar.
       this.fresh = false;
       this.engine.set_loading(false);
-      if (k.time.length > 0) this.engine.reset_view();
+      this.unviewed = k.time.length === 0;
+      if (!this.unviewed) this.engine.reset_view();
+    } else if (this.unviewed && k.time.length > 0) {
+      // Seconds built from trades open with none: the view goes to the first that close.
+      this.unviewed = false;
+      this.engine.reset_view();
     }
     // A bar longer than a day opens before the week, month or year it sits in,
     // so key levels read the daily bars it was folded from where there are any.
@@ -976,6 +993,10 @@ class Slot {
         if (state === 'live' && (was === 'retrying' || was === 'stalled')) void this.series?.refreshTail().catch(() => undefined);
       },
     };
+    if (this.series?.source === 'trades') {
+      this.cleanup.push((this.series as TradeSeries).listen(listener));
+      return;
+    }
     let off = false;
     this.cleanup.push(() => {
       off = true;
@@ -1072,6 +1093,11 @@ class Slot {
    * between missing, until the next bar closed.
    */
   private confirm(time: number): void {
+    // A second's bar is not asked after each second: the throttled refresh covers them.
+    if (this.series?.interval === '1s') {
+      void this.series.refreshTail().catch(() => undefined);
+      return;
+    }
     if (time > this.owed) {
       this.owed = time;
       this.asks = 0;

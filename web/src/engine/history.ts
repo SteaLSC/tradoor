@@ -89,7 +89,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 const FIXED: Record<string, number> = {
-  '1m': MINUTE, '5m': 5 * MINUTE, '15m': 15 * MINUTE, '30m': 30 * MINUTE,
+  '1s': 1_000, '1m': MINUTE, '5m': 5 * MINUTE, '15m': 15 * MINUTE, '30m': 30 * MINUTE,
   '1h': HOUR, '2h': 2 * HOUR, '4h': 4 * HOUR, '6h': 6 * HOUR, '12h': 12 * HOUR,
   '1d': DAY, '1w': 7 * DAY,
 };
@@ -365,8 +365,8 @@ function disjoint(list: readonly PartitionInfo[]): PartitionInfo[] {
 
 // ---------------------------------------------------------------- series
 
-/** `ratio`: one market priced in another, its two sides each archive or exchange. */
-export type SeriesSource = 'archive' | 'exchange' | 'ratio';
+/** `ratio`: one market priced in another, its two sides each archive or exchange. `trades`: seconds built from the market's trades (seconds.ts). */
+export type SeriesSource = 'archive' | 'exchange' | 'ratio' | 'trades';
 
 /** What a chart reads its candles from: one market's series, or one market
  *  priced in another (see ratio.ts). */
@@ -386,7 +386,7 @@ const OLDER_BARS = 5_000;
 /** Enough to draw a chart with at once: a screenful, and EMA 200 warmed. */
 const FIRST_BARS = 600;
 /** Intervals of a fixed length, whose pages can be worked out in advance. */
-const EXACT_INTERVALS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w']);
+const EXACT_INTERVALS = new Set(['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w']);
 const MAX_TAIL_PAGES = 12;
 /** Between the chunks of history loaded behind a chart's first screen. */
 const BACKFILL_PAUSE_MS = 500;
