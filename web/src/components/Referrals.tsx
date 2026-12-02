@@ -41,12 +41,13 @@ function NadoLogo(props: { size?: number }) {
 }
 
 const exchangeLogo =
-  (id: 'lighter' | 'bybit' | 'binance' | 'okx' | 'bitget' | 'blofin' | 'bingx'): Component<{ size?: number }> =>
+  (id: 'lighter' | 'bybit' | 'binance' | 'okx' | 'bitget' | 'blofin' | 'bingx' | 'bitunix'): Component<{ size?: number }> =>
   (p) => <ExchangeLogo exchange={EXCHANGES[id]} size={p.size} />;
 
 const PARTNERS: readonly Partner[] = [
   { name: 'Bitget', Logo: exchangeLogo('bitget'), url: 'https://partner.bitget.com/bg/T76NC1', lead: true },
   { name: 'BingX', Logo: exchangeLogo('bingx'), url: 'https://bingxdao.com/invite/WVGO7C/' },
+  { name: 'Bitunix', Logo: exchangeLogo('bitunix'), url: 'https://www.bitunix.top/u-link/referral/invitee?dl_mode=bu_dl&t_act=-1&inviteCode=Qwp4Ah' },
   { name: 'BloFin', Logo: exchangeLogo('blofin'), url: 'https://blofin.com/register?referral_code=4CYzt5' },
   {
     name: 'Lighter',
