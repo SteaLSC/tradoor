@@ -24,6 +24,7 @@ mod heatmap;
 mod heatmap_history;
 mod footprint_history;
 mod footprint_lighter;
+mod seconds;
 mod ihsg;
 mod import;
 mod indices;

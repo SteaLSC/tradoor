@@ -133,11 +133,13 @@ pub struct Footprint {
     open: Mutex<HashMap<String, BTreeMap<i64, Bar>>>,
     /// Markets whose past is being read back, once a run (footprint_lighter).
     filling: Mutex<std::collections::HashSet<String>>,
+    /// The same prints as one-second bars (seconds.rs).
+    seconds: crate::seconds::Seconds,
 }
 
 impl Footprint {
     pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>, catalog: Arc<Catalog>) -> Arc<Self> {
-        let it = Arc::new(Self { pool, doh, catalog, open: Mutex::new(HashMap::new()), filling: Mutex::new(std::collections::HashSet::new()) });
+        let it = Arc::new(Self { pool, doh, catalog, open: Mutex::new(HashMap::new()), filling: Mutex::new(std::collections::HashSet::new()), seconds: Default::default() });
         for market in markets() {
             tokio::spawn(follow(market, it.clone()));
         }
@@ -159,6 +161,8 @@ impl Footprint {
         if !(print.price.is_finite() && print.price > 0.0 && print.qty.is_finite() && print.qty > 0.0) {
             return;
         }
+        // Seconds at the exchange's time, as the chart's stream stamps them.
+        self.seconds.add(market, if print.at > 0 { print.at } else { at }, print.price, print.qty, print.buy);
         let Ok(mut open) = self.open.lock() else { return };
         let minute = at - at.rem_euclid(60_000);
         open.entry(market.to_string()).or_default().entry(minute).or_default().add((print.price / tick).floor() as i64, print.qty, print.buy);
@@ -260,6 +264,16 @@ async fn keep(it: Arc<Footprint>) {
         if let Err(e) = flush(&it).await {
             tracing::warn!(error = %e, "writing footprint minutes");
         }
+        let seconds = it.seconds.take(now_ms());
+        if !seconds.is_empty() {
+            let written = match it.pool.get().await {
+                Ok(client) => crate::seconds::flush(&client, &seconds).await,
+                Err(e) => Err(e.into()),
+            };
+            if let Err(e) = written {
+                tracing::warn!(error = %e, "writing seconds");
+            }
+        }
         if trimmed.elapsed() >= Duration::from_secs(3_600) {
             trimmed = Instant::now();
             let cutoff = now_ms() - KEPT_MS;
@@ -267,6 +281,9 @@ async fn keep(it: Arc<Footprint>) {
                 Ok(client) => {
                     if let Err(e) = client.execute("DELETE FROM footprint_minute WHERE minute < $1", &[&cutoff]).await {
                         tracing::warn!(error = %e, "trimming footprint minutes");
+                    }
+                    if let Err(e) = client.execute("DELETE FROM second_bars WHERE minute < $1", &[&(now_ms() - crate::seconds::KEPT_MS)]).await {
+                        tracing::warn!(error = %e, "trimming seconds");
                     }
                 }
                 Err(e) => tracing::warn!(error = %e, "trimming footprint minutes"),
@@ -375,6 +392,7 @@ mod tests {
             catalog: Arc::new(crate::catalog::Catalog::new("https://api.binance.com".into(), &crate::dns::Doh::new().unwrap()).unwrap()),
             open: Mutex::new(HashMap::new()),
             filling: Mutex::new(std::collections::HashSet::new()),
+            seconds: Default::default(),
         };
         let at = 1_800_000_000_000;
         it.record("binance-perp:BTCUSDT", 1.0, &print("BTCUSDT", 84_000.7, 0.5, true), at);
