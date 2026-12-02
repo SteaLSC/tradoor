@@ -45,11 +45,13 @@ const exchangeLogo =
   (p) => <ExchangeLogo exchange={EXCHANGES[id]} size={p.size} />;
 
 const PARTNERS: readonly Partner[] = [
+  { name: 'Bitget', Logo: exchangeLogo('bitget'), url: 'https://partner.bitget.com/bg/T76NC1', lead: true },
+  { name: 'BingX', Logo: exchangeLogo('bingx'), url: 'https://bingxdao.com/invite/WVGO7C/' },
+  { name: 'BloFin', Logo: exchangeLogo('blofin'), url: 'https://blofin.com/register?referral_code=4CYzt5' },
   {
     name: 'Lighter',
     Logo: exchangeLogo('lighter'),
     url: 'https://app.lighter.xyz/?referral=TRADOOR&source=tradoor',
-    lead: true,
   },
   {
     name: 'Nado',
@@ -59,9 +61,6 @@ const PARTNERS: readonly Partner[] = [
   { name: 'Bybit', Logo: exchangeLogo('bybit'), url: 'https://www.bybitglobal.com/invite?ref=EWPZAPL&medium=referral&utm_campaign=evergreen' },
   { name: 'Binance', Logo: exchangeLogo('binance'), url: 'https://www.bmwweb.biz/referral/earn-together/refer2earn-usdc/claim?hl=en&ref=GRO_28502_YJYU6&utm_source=referral_entrance' },
   { name: 'OKX', Logo: exchangeLogo('okx'), url: 'https://okx.ac/join/XVG7SEEM' },
-  { name: 'Bitget', Logo: exchangeLogo('bitget'), url: 'https://share.bitget.com/u/FX2KU6JL?clacCode=B65S309J' },
-  { name: 'BloFin', Logo: exchangeLogo('blofin'), url: 'https://blofin.com/register?referral_code=4CYzt5' },
-  { name: 'BingX', Logo: exchangeLogo('bingx'), url: 'https://bingxdao.com/invite/WVGO7C/' },
 ];
 
 /** The marks in the ways to give: one stroke, one size, so none outweighs the others. */
