@@ -1,0 +1,476 @@
+//! Alerts on Discord, for readers whose network blocks Telegram.
+//!
+//! A bot can only write to someone it shares a server with, so connecting does
+//! both at once: Settings opens Discord's authorize page (`identify` and
+//! `guilds.join`) with a one-use state minted here, Discord sends the reader back
+//! to `/api/discord/callback`, and the server adds them to the Tradoor server,
+//! opens a direct message with them and keeps its id. Alerts go there.
+//!
+//! Everything is plain REST, so nothing holds a connection open; Discord only
+//! asks a bot to have identified on its gateway once before it may send, which
+//! `identify_once` does at start. The token and secret come from the
+//! environment and are never logged.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Html;
+use axum::Json;
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use tokio::time::{sleep, timeout};
+use tokio_tungstenite::tungstenite::Message;
+use tradoor_store::now_ms;
+
+use crate::api::{owner, ApiError, ApiResult, AppState};
+use crate::dns::Doh;
+use crate::telegram::{clock, fresh_code, stamp};
+
+const API: &str = "https://discord.com/api/v10";
+const GATEWAY: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
+/// How long an authorize page may stay open before its state is no good.
+const STATE_GOOD_FOR: i64 = 15 * 60_000;
+/// Discord allows five messages in five seconds to one channel; this stays under it.
+const SEND_GAP: Duration = Duration::from_millis(250);
+/// Messages waiting to go out; past this they are dropped, as on Telegram.
+const QUEUE: usize = 256;
+/// Discord's limit is 2000 characters a message.
+const MAX_TEXT: usize = 1900;
+/// The message flag that keeps a chart link from unfolding into a preview.
+const SUPPRESS_EMBEDS: u64 = 1 << 2;
+/// Discord's answer when the user does not take direct messages from the server.
+const CANNOT_MESSAGE: i64 = 50007;
+
+pub struct User {
+    pub user_id: i64,
+    pub name: Option<String>,
+    pub dm_channel: i64,
+    pub linked_at: i64,
+    pub utc_offset: i32,
+    pub zone: Option<String>,
+    pub muted: bool,
+}
+
+pub struct Discord {
+    http: reqwest::Client,
+    token: String,
+    client_id: String,
+    client_secret: String,
+    guild: String,
+    pool: deadpool_postgres::Pool,
+    out: mpsc::Sender<(i64, String)>,
+}
+
+/// A refusal from Discord: the HTTP status and Discord's own error code.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    pub code: i64,
+    pub message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}, code {})", self.message, self.status, self.code)
+    }
+}
+
+impl Discord {
+    pub fn start(pool: deadpool_postgres::Pool, token: String, client_id: String, client_secret: String, guild: String, doh: &Arc<Doh>) -> anyhow::Result<Arc<Self>> {
+        let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(20)).build()?;
+        let (out, rx) = mpsc::channel(QUEUE);
+        let discord = Arc::new(Self { http, token, client_id, client_secret, guild, pool, out });
+        tokio::spawn(send_queued(discord.clone(), rx));
+        let (doh, token) = (doh.clone(), discord.token.clone());
+        tokio::spawn(async move {
+            match timeout(Duration::from_secs(30), identify_once(&doh, &token)).await {
+                Ok(Ok(name)) => tracing::info!(bot = %name, "discord bot started"),
+                Ok(Err(e)) => tracing::warn!(error = %strip(&e.to_string(), &token), "identifying the discord bot"),
+                Err(_) => tracing::warn!("identifying the discord bot timed out"),
+            }
+        });
+        Ok(discord)
+    }
+
+    /// One call as the bot. Errors carry Discord's code, never the token.
+    async fn bot(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, Refused> {
+        let mut req = self.http.request(method, format!("{API}{path}")).header("authorization", format!("Bot {}", self.token));
+        if let Some(body) = body {
+            req = req.header("content-type", "application/json").body(body.to_string());
+        }
+        answer(req.send().await, &self.token).await
+    }
+
+    pub async fn users(&self, owner: &str) -> ApiResult<Vec<User>> {
+        let client = self.pool.get().await?;
+        let rows = client.query("SELECT user_id, name, dm_channel, linked_at, utc_offset, zone, muted FROM discord_user WHERE owner = $1 ORDER BY linked_at", &[&owner]).await?;
+        Ok(rows.iter().map(|r| User { user_id: r.get(0), name: r.get(1), dm_channel: r.get(2), linked_at: r.get(3), utc_offset: r.get(4), zone: r.get(5), muted: r.get(6) }).collect())
+    }
+
+    pub async fn set_clock(&self, owner: &str, offset: i32, zone: Option<&str>) -> ApiResult<u64> {
+        let client = self.pool.get().await?;
+        Ok(client.execute("UPDATE discord_user SET utc_offset = $2, zone = $3 WHERE owner = $1", &[&owner, &offset, &zone]).await?)
+    }
+
+    pub async fn set_muted(&self, owner: &str, user_id: i64, muted: bool) -> ApiResult<bool> {
+        let client = self.pool.get().await?;
+        Ok(client.execute("UPDATE discord_user SET muted = $3 WHERE owner = $1 AND user_id = $2", &[&owner, &user_id, &muted]).await? > 0)
+    }
+
+    /// Stop sending to one user. They stay in the Tradoor server: leaving it is theirs.
+    pub async fn unlink(&self, owner: &str, user_id: i64) -> ApiResult<bool> {
+        let client = self.pool.get().await?;
+        Ok(client.execute("DELETE FROM discord_user WHERE owner = $1 AND user_id = $2", &[&owner, &user_id]).await? > 0)
+    }
+
+    /// Queue a message to every user this browser connected and left on,
+    /// written in their own hours; whether any was.
+    pub async fn send_to_owner(&self, owner: &str, text: impl Fn(i32) -> String) -> bool {
+        let users = match self.users(owner).await {
+            Ok(users) => users,
+            Err(e) => {
+                tracing::warn!(error = %e.1, "reading the discord users to notify");
+                return false;
+            }
+        };
+        let mut told = false;
+        for user in users.into_iter().filter(|u| !u.muted) {
+            told = true;
+            if self.out.try_send((user.dm_channel, text(user.utc_offset))).is_err() {
+                tracing::warn!(user = user.user_id, "discord queue full, message dropped");
+            }
+        }
+        told
+    }
+
+    /// One message, now rather than queued, for the answer it gets.
+    async fn send_now(&self, channel: i64, text: &str) -> Result<Value, Refused> {
+        let body = json!({ "content": clip(text), "flags": SUPPRESS_EMBEDS, "allowed_mentions": { "parse": [] } });
+        self.bot(reqwest::Method::POST, &format!("/channels/{channel}/messages"), Some(body)).await
+    }
+
+    /// Discord's authorize page for this browser, coming back to `redirect`.
+    pub async fn link(&self, owner: &str, redirect: &str, offset: i32, zone: Option<&str>) -> ApiResult<String> {
+        let state = fresh_code();
+        let client = self.pool.get().await?;
+        client.execute("DELETE FROM discord_link WHERE created_at < $1", &[&(now_ms() - STATE_GOOD_FOR)]).await?;
+        client
+            .execute("INSERT INTO discord_link (state, owner, redirect, created_at, utc_offset, zone) VALUES ($1, $2, $3, $4, $5, $6)", &[&state, &owner, &redirect, &now_ms(), &offset, &zone])
+            .await?;
+        Ok(authorize_url(&self.client_id, redirect, &state))
+    }
+
+    /// The reader said yes on Discord's page: who they are, into the server,
+    /// a direct message opened, and a first message in it.
+    async fn finish(&self, code: &str, state: &str) -> anyhow::Result<Finished> {
+        let row = {
+            let client = self.pool.get().await?;
+            client
+                .query_opt("DELETE FROM discord_link WHERE state = $1 AND created_at >= $2 RETURNING owner, redirect, utc_offset, zone", &[&state, &(now_ms() - STATE_GOOD_FOR)])
+                .await?
+        };
+        let Some(row) = row else { return Ok(Finished::Stale) };
+        let (owner, redirect, offset, zone): (String, String, i32, Option<String>) = (row.get(0), row.get(1), row.get(2), row.get(3));
+
+        let form = form(&[("client_id", &self.client_id), ("client_secret", &self.client_secret), ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &redirect)]);
+        let req = self.http.post(format!("{API}/oauth2/token")).header("content-type", "application/x-www-form-urlencoded").body(form);
+        let grant = answer(req.send().await, &self.client_secret).await.map_err(|e| anyhow::anyhow!("token: {e}"))?;
+        let access = grant["access_token"].as_str().ok_or_else(|| anyhow::anyhow!("token: no access token"))?.to_string();
+
+        let me = answer(self.http.get(format!("{API}/users/@me")).bearer_auth(&access).send().await, &access).await.map_err(|e| anyhow::anyhow!("users/@me: {e}"))?;
+        let user_id: i64 = me["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("users/@me: no id"))?;
+        let name = me["global_name"].as_str().or_else(|| me["username"].as_str()).map(|n| n.chars().take(64).collect::<String>());
+
+        // Already a member answers 204; either way they can be written to then.
+        if let Err(e) = self.bot(reqwest::Method::PUT, &format!("/guilds/{}/members/{user_id}", self.guild), Some(json!({ "access_token": access }))).await {
+            tracing::warn!(error = %e, "adding a discord user to the server");
+        }
+        let dm = self.bot(reqwest::Method::POST, "/users/@me/channels", Some(json!({ "recipient_id": user_id.to_string() }))).await.map_err(|e| anyhow::anyhow!("opening a direct message: {e}"))?;
+        let dm_channel: i64 = dm["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("opening a direct message: no id"))?;
+
+        let client = self.pool.get().await?;
+        client
+            .execute(
+                "INSERT INTO discord_user (owner, user_id, name, dm_channel, linked_at, utc_offset, zone) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 ON CONFLICT (owner, user_id) DO UPDATE SET name = $3, dm_channel = $4, utc_offset = $6, zone = $7, muted = false",
+                &[&owner, &user_id, &name, &dm_channel, &now_ms(), &offset, &zone],
+            )
+            .await?;
+        let hello = format!("Tradoor Terminal is connected — {}. Your alerts will arrive here.", stamp(now_ms(), offset));
+        let dms_open = match self.send_now(dm_channel, &hello).await {
+            Ok(_) => true,
+            Err(e) if e.code == CANNOT_MESSAGE => false,
+            Err(e) => {
+                tracing::warn!(error = %e, "sending the first discord message");
+                true
+            }
+        };
+        Ok(Finished::Linked { name, dms_open, site: redirect.trim_end_matches(CALLBACK_PATH).to_string() })
+    }
+}
+
+enum Finished {
+    Stale,
+    Linked { name: Option<String>, dms_open: bool, site: String },
+}
+
+/// Where Discord sends the reader back to, on whichever site they came from.
+pub const CALLBACK_PATH: &str = "/api/discord/callback";
+
+async fn answer(res: reqwest::Result<reqwest::Response>, secret: &str) -> Result<Value, Refused> {
+    let res = res.map_err(|e| Refused { status: 0, code: 0, message: strip(&e.to_string(), secret) })?;
+    let status = res.status();
+    let bytes = res.bytes().await.map_err(|e| Refused { status: status.as_u16(), code: 0, message: strip(&e.to_string(), secret) })?;
+    let body: Value = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
+    if status.is_success() {
+        return Ok(body);
+    }
+    let message = body["message"].as_str().or_else(|| body["error_description"].as_str()).or_else(|| body["error"].as_str()).unwrap_or("Discord refused it");
+    Err(Refused { status: status.as_u16(), code: body["code"].as_i64().unwrap_or(0), message: strip(message, secret) })
+}
+
+/// One message at a time, spaced out, and waiting when Discord says to.
+async fn send_queued(discord: Arc<Discord>, mut rx: mpsc::Receiver<(i64, String)>) {
+    while let Some((channel, text)) = rx.recv().await {
+        match discord.send_now(channel, &text).await {
+            Ok(_) => {}
+            Err(e) if e.status == 429 => {
+                tracing::warn!(channel, "discord asks to slow down");
+                sleep(Duration::from_secs(2)).await;
+            }
+            Err(e) => tracing::warn!(channel, error = %e, "sending a discord message"),
+        }
+        sleep(SEND_GAP).await;
+    }
+}
+
+/// Connect to the gateway and identify once, as Discord asks of a bot before
+/// it sends its first message; the bot's name, then the connection is closed.
+async fn identify_once(doh: &Doh, token: &str) -> anyhow::Result<String> {
+    let mut ws = doh.connect_ws(GATEWAY).await?;
+    let mut identified = false;
+    while let Some(message) = ws.next().await {
+        let text = match message? {
+            Message::Text(text) => text.to_string(),
+            Message::Close(frame) => anyhow::bail!("the gateway closed: {}", frame.map(|f| f.reason.to_string()).unwrap_or_default()),
+            _ => continue,
+        };
+        let event: Value = serde_json::from_str(&text)?;
+        match event["op"].as_i64() {
+            Some(10) if !identified => {
+                let hello = json!({ "op": 2, "d": { "token": token, "intents": 0, "properties": { "os": "linux", "browser": "tradoor", "device": "tradoor" } } });
+                ws.send(Message::Text(hello.to_string().into())).await?;
+                identified = true;
+            }
+            Some(0) if event["t"] == "READY" => {
+                let name = event["d"]["user"]["username"].as_str().unwrap_or("?").to_string();
+                let _ = ws.close(None).await;
+                return Ok(name);
+            }
+            Some(9) => anyhow::bail!("the gateway refused the token"),
+            _ => {}
+        }
+    }
+    anyhow::bail!("the gateway closed before it was ready")
+}
+
+pub fn authorize_url(client_id: &str, redirect: &str, state: &str) -> String {
+    format!("https://discord.com/oauth2/authorize?{}", form(&[("client_id", client_id), ("response_type", "code"), ("scope", "identify guilds.join"), ("state", state), ("redirect_uri", redirect)]))
+}
+
+/// `key=value&…`, percent-encoded as forms and query strings are.
+pub fn form(pairs: &[(&str, &str)]) -> String {
+    let enc = |s: &str| {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect::<String>()
+    };
+    pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
+}
+
+fn clip(text: &str) -> String {
+    if text.chars().count() <= MAX_TEXT {
+        return text.to_string();
+    }
+    text.chars().take(MAX_TEXT - 1).collect::<String>() + "…"
+}
+
+fn strip(message: &str, secret: &str) -> String {
+    if secret.is_empty() { message.to_string() } else { message.replace(secret, "…") }
+}
+
+/// The site a request came from, to send Discord back to the same one: the
+/// page's own origin. Discord itself refuses any redirect not registered with
+/// the application, so this cannot send a reader anywhere else.
+fn origin(headers: &HeaderMap) -> Option<String> {
+    let origin = headers.get("origin")?.to_str().ok()?;
+    let ok = (origin.starts_with("https://") || origin.starts_with("http://localhost:") || origin.starts_with("http://127.0.0.1:")) && !origin[8..].contains('/');
+    ok.then(|| origin.to_string())
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// The small page the reader lands on after Discord's.
+fn page(title: &str, body: &str, site: Option<&str>) -> Html<String> {
+    let back = site.map(|s| format!(r#"<p><a href="{}/">Back to Tradoor Terminal</a></p>"#, escape(s))).unwrap_or_default();
+    Html(format!(
+        r#"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{t}</title>
+<style>body{{font:15px/1.5 system-ui,sans-serif;background:#111418;color:#e4e7eb;display:grid;place-items:center;min-height:90vh;margin:0}}main{{max-width:30em;padding:1.5em}}h1{{font-size:1.2em}}a{{color:#84c50f}}</style>
+<main><h1>{t}</h1><p>{body}</p>{back}</main>"#,
+        t = escape(title)
+    ))
+}
+
+// ---------------------------------------------------------------- the API
+
+fn enabled(state: &AppState) -> ApiResult<&Arc<Discord>> {
+    state.discord.as_ref().ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "this server has no Discord bot set up".into()))
+}
+
+/// `GET /api/discord`: whether the bot is set up, and this browser's users.
+pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let Some(discord) = state.discord.as_ref() else {
+        return Ok(Json(json!({ "enabled": false, "users": [] })));
+    };
+    let users = discord.users(&owner).await?;
+    Ok(Json(json!({
+        "enabled": true,
+        "users": users.iter().map(|u| json!({ "userId": u.user_id.to_string(), "name": u.name, "linkedAt": u.linked_at, "offsetMinutes": u.utc_offset, "zone": u.zone, "muted": u.muted })).collect::<Vec<_>>(),
+    })))
+}
+
+/// `POST /api/discord/link`: Discord's authorize page for this browser. The
+/// body carries the reader's clock, as Telegram's link does.
+pub async fn link(State(state): State<AppState>, headers: HeaderMap, body: Option<Json<Value>>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let site = origin(&headers).ok_or_else(|| ApiError::bad_request("the request carries no page origin to come back to"))?;
+    let body = body.map_or(Value::Null, |Json(b)| b);
+    let (offset, zone) = clock(&body);
+    let url = enabled(&state)?.link(&owner, &format!("{site}{CALLBACK_PATH}"), offset, zone).await?;
+    Ok(Json(json!({ "url": url, "goodForMs": STATE_GOOD_FOR })))
+}
+
+/// `PATCH /api/discord`: the reader's zone changed.
+pub async fn set_clock(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let (offset, zone) = clock(&body);
+    Ok(Json(json!({ "users": enabled(&state)?.set_clock(&owner, offset, zone).await? })))
+}
+
+/// `PATCH /api/discord/{user_id}`: `{muted}` turns one user off or back on.
+pub async fn set_muted(State(state): State<AppState>, headers: HeaderMap, Path(user_id): Path<i64>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let muted = body["muted"].as_bool().ok_or_else(|| ApiError::bad_request("muted must be true or false"))?;
+    Ok(Json(json!({ "changed": enabled(&state)?.set_muted(&owner, user_id, muted).await? })))
+}
+
+/// `DELETE /api/discord/{user_id}`: stop sending to one user.
+pub async fn unlink(State(state): State<AppState>, headers: HeaderMap, Path(user_id): Path<i64>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    Ok(Json(json!({ "unlinked": enabled(&state)?.unlink(&owner, user_id).await? })))
+}
+
+/// `POST /api/discord/test`: one message to each user, now, to see it arrive.
+pub async fn test(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let discord = enabled(&state)?;
+    let users = discord.users(&owner).await?;
+    if users.is_empty() {
+        return Err(ApiError::bad_request("no Discord account is connected to this browser yet"));
+    }
+    let now = now_ms();
+    for user in &users {
+        let text = format!("Tradoor Terminal test message — {}. Alerts will arrive like this.", stamp(now, user.utc_offset));
+        if let Err(e) = discord.send_now(user.dm_channel, &text).await {
+            let why = if e.code == CANNOT_MESSAGE { "Discord will not deliver it: turn on direct messages from the Tradoor Terminal server in Discord's privacy settings".to_string() } else { format!("Discord refused it: {}", e.message) };
+            return Err(ApiError(StatusCode::BAD_GATEWAY, why));
+        }
+    }
+    Ok(Json(json!({ "sent": users.len() })))
+}
+
+#[derive(Deserialize)]
+pub struct Callback {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+/// `GET /api/discord/callback`: where Discord's authorize page sends the reader.
+pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) -> Html<String> {
+    let Some(discord) = state.discord.as_ref() else {
+        return page("Discord is not set up", "This server has no Discord bot.", None);
+    };
+    let (Some(code), Some(link)) = (q.code.as_deref(), q.state.as_deref()) else {
+        let why = if q.error.as_deref() == Some("access_denied") { "You chose not to connect. Nothing was changed." } else { "Discord did not say yes. Try again from Settings." };
+        return page("Not connected", why, None);
+    };
+    match discord.finish(code, link).await {
+        Ok(Finished::Linked { name, dms_open: true, site }) => {
+            let who = name.map(|n| format!(" as {}", escape(&n))).unwrap_or_default();
+            page("Discord connected", &format!("Connected{who}. The bot sent you a direct message, and your alerts will arrive there. You can close this tab."), Some(&site))
+        }
+        Ok(Finished::Linked { dms_open: false, site, .. }) => page(
+            "Almost there",
+            "Connected, but Discord will not let the bot message you. In Discord, open the Tradoor Terminal server's menu → Privacy Settings and turn on Direct Messages, then press Send a test in Settings.",
+            Some(&site),
+        ),
+        Ok(Finished::Stale) => page("Link expired", "This link was used already or is too old. Press Connect Discord in Settings again.", None),
+        Err(e) => {
+            tracing::warn!(error = %e, "connecting a discord user");
+            page("Not connected", "Discord did not finish the connection. Try again from Settings in a moment.", None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_encodes_what_a_query_cannot_carry() {
+        assert_eq!(form(&[("scope", "identify guilds.join"), ("redirect_uri", "http://localhost:5173/api/discord/callback")]), "scope=identify%20guilds.join&redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fapi%2Fdiscord%2Fcallback");
+    }
+
+    #[test]
+    fn the_authorize_page_asks_for_who_and_the_server() {
+        let url = authorize_url("123", "https://tradoorterminal.com/api/discord/callback", "abc");
+        assert!(url.starts_with("https://discord.com/oauth2/authorize?client_id=123&response_type=code&scope=identify%20guilds.join&state=abc&redirect_uri=https%3A%2F%2F"));
+    }
+
+    #[test]
+    fn only_a_page_origin_is_taken_to_come_back_to() {
+        let with = |o: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("origin", o.parse().unwrap());
+            origin(&h)
+        };
+        assert_eq!(with("https://tradoorterminal.com").as_deref(), Some("https://tradoorterminal.com"));
+        assert_eq!(with("http://localhost:5173").as_deref(), Some("http://localhost:5173"));
+        assert_eq!(with("http://example.com"), None, "plain http only on this machine");
+        assert_eq!(with("https://a.com/x"), None, "an origin has no path");
+        assert_eq!(origin(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn a_long_message_is_cut_under_discords_limit() {
+        let long = "x".repeat(3000);
+        assert_eq!(clip(&long).chars().count(), MAX_TEXT);
+        assert_eq!(clip("short"), "short");
+    }
+
+    #[test]
+    fn a_secret_never_reaches_an_error() {
+        assert_eq!(strip("bad token abc.def", "abc.def"), "bad token …");
+    }
+}

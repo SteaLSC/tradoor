@@ -186,7 +186,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
     try {
       await api.signalsNotify(patch);
       await load();
-      if ((patch.notify || patch.touch || patch.limits) && !state()?.linked) toast({ tone: 'warn', title: 'No Telegram chat linked', body: 'Link one in Settings → Telegram, and these will reach it.' });
+      if ((patch.notify || patch.touch || patch.limits) && !state()?.linked) toast({ tone: 'warn', title: 'Nothing connected to tell you', body: 'Connect Telegram or Discord in Settings → Notifications, and these will reach it.' });
     } catch (e) {
       toast({ tone: 'warn', title: 'Not saved', body: errorText(e) });
     }
@@ -215,7 +215,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
           <button
             class="tb"
             classList={{ on: state()?.notify || state()?.notifyTouch || state()?.notifyLimits }}
-            data-tip="What reaches you on Telegram"
+            data-tip="What reaches you on Telegram and Discord"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setTelegramMenu((v) => !v)}
           >

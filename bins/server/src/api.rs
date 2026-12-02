@@ -13,7 +13,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tradoor_store::DataDir;
 
-use crate::{account, alerts, catalog::Catalog, drawings, econ, favourites, flow, footprint, footprint_history, heatmap, seconds, indices, journal, limits, liquidations, open_interest, relay, session, signals, telegram, training, workspaces};
+use crate::{account, alerts, catalog::Catalog, discord, drawings, econ, favourites, flow, footprint, footprint_history, heatmap, seconds, indices, journal, limits, liquidations, open_interest, relay, notify, session, signals, telegram, training, workspaces};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -37,6 +37,10 @@ pub struct AppState {
     pub flow: Option<Arc<flow::Flow>>,
     /// Absent when no Telegram bot token was given.
     pub telegram: Option<Arc<telegram::Telegram>>,
+    /// Absent unless all four Discord keys were given.
+    pub discord: Option<Arc<discord::Discord>>,
+    /// Every place an alert goes; absent when neither bot is set up.
+    pub notify: Option<Arc<notify::Notifier>>,
     /// The exchanges' market data, for browsers on networks that block them.
     pub relay: Arc<relay::Relay>,
     /// What one visitor may ask of the server; see `limits`.
@@ -179,7 +183,12 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/telegram", get(telegram::status).patch(telegram::set_clock))
         .route("/telegram/link", axum::routing::post(telegram::link))
         .route("/telegram/test", axum::routing::post(telegram::test))
-        .route("/telegram/{chat_id}", delete(telegram::unlink))
+        .route("/telegram/{chat_id}", delete(telegram::unlink).patch(telegram::set_muted))
+        .route("/discord", get(discord::status).patch(discord::set_clock))
+        .route("/discord/link", axum::routing::post(discord::link))
+        .route("/discord/test", axum::routing::post(discord::test))
+        .route("/discord/callback", get(discord::callback))
+        .route("/discord/{user_id}", delete(discord::unlink).patch(discord::set_muted))
         .route("/liquidations/{ticker}", get(liquidations::stats))
         .route("/liquidations/{ticker}/live", get(liquidations::live))
         .route("/open-interest", get(open_interest::candles))

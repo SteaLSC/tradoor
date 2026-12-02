@@ -37,7 +37,8 @@ use tradoor_venues::{MarketRef, Venue};
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::catalog::Catalog;
 use crate::dns::Doh;
-use crate::telegram::{self, Telegram};
+use crate::notify::Notifier;
+use crate::telegram;
 use crate::trades::{self, Print};
 
 /// The markets followed, and what a minute's flow is measured against on each
@@ -227,7 +228,7 @@ pub struct Flow {
     catalog: Arc<Catalog>,
     /// Reaches the exchanges past a blocked resolver, for what is not streamed.
     http: reqwest::Client,
-    telegram: Option<Arc<Telegram>>,
+    notify: Option<Arc<Notifier>>,
     /// Per market, the minute in hand. Written down every few seconds.
     live: Mutex<HashMap<String, Live>>,
     /// Minutes not yet written, as `(market, minute) -> (buy, sell, trades, price)`.
@@ -247,14 +248,14 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>, catalog: Arc<Catalog>, telegram: Option<Arc<Telegram>>) -> Arc<Self> {
+    pub fn start(pool: deadpool_postgres::Pool, doh: Arc<Doh>, catalog: Arc<Catalog>, notify: Option<Arc<Notifier>>) -> Arc<Self> {
         let http = reqwest::Client::builder().dns_resolver(doh.resolver()).timeout(Duration::from_secs(20)).build().unwrap_or_default();
         let flow = Arc::new(Self {
             pool,
             doh,
             catalog,
             http,
-            telegram,
+            notify,
             live: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             watches: Mutex::new(Vec::new()),
@@ -669,9 +670,9 @@ async fn report(flow: &Flow, watch: &Watch, delta: f64, price: f64) -> anyhow::R
         )
         .await?;
     tracing::info!(market = %watch.market, delta, notify = watch.notify, "flow crossing");
-    if let Some(telegram) = flow.telegram.as_ref().filter(|_| watch.notify) {
+    if let Some(notify) = flow.notify.as_ref().filter(|_| watch.notify) {
         let text = |offset: i32| flow_text(&watch.market, delta, price, at, offset);
-        telegram.send_to_owner(&watch.owner, text).await;
+        notify.send_to_owner(&watch.owner, text).await;
     }
     Ok(())
 }
@@ -971,7 +972,7 @@ mod tests {
             catalog: Arc::new(crate::catalog::Catalog::new("https://api.binance.com".into(), &doh).unwrap()),
             http: reqwest::Client::new(),
             doh,
-            telegram: None,
+            notify: None,
             live: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             watches: Mutex::new(Vec::new()),

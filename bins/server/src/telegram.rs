@@ -26,7 +26,7 @@ use tradoor_store::now_ms;
 use tradoor_venues::MarketRef;
 
 use crate::account;
-use crate::api::{owner, short_owner, ApiError, ApiResult, AppState};
+use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::dns::Doh;
 
 /// How long a link code is good for: long enough to walk to the phone.
@@ -55,6 +55,8 @@ pub struct Chat {
     pub zone: Option<String>,
     /// Hours a message stays before the bot takes it back; none to keep them.
     pub clear_after_hours: Option<i32>,
+    /// Turned off in Settings: still linked, told nothing.
+    pub muted: bool,
 }
 
 
@@ -119,8 +121,13 @@ impl Telegram {
 
     pub async fn chats(&self, owner: &str) -> ApiResult<Vec<Chat>> {
         let client = self.pool.get().await?;
-        let rows = client.query("SELECT chat_id, name, linked_at, utc_offset, zone, clear_after_hours FROM telegram_chat WHERE owner = $1 ORDER BY linked_at", &[&owner]).await?;
-        Ok(rows.iter().map(|r| Chat { chat_id: r.get(0), name: r.get(1), linked_at: r.get(2), utc_offset: r.get(3), zone: r.get(4), clear_after_hours: r.get(5) }).collect())
+        let rows = client.query("SELECT chat_id, name, linked_at, utc_offset, zone, clear_after_hours, muted FROM telegram_chat WHERE owner = $1 ORDER BY linked_at", &[&owner]).await?;
+        Ok(rows.iter().map(|r| Chat { chat_id: r.get(0), name: r.get(1), linked_at: r.get(2), utc_offset: r.get(3), zone: r.get(4), clear_after_hours: r.get(5), muted: r.get(6) }).collect())
+    }
+
+    pub async fn set_muted(&self, owner: &str, chat_id: i64, muted: bool) -> ApiResult<bool> {
+        let client = self.pool.get().await?;
+        Ok(client.execute("UPDATE telegram_chat SET muted = $3 WHERE owner = $1 AND chat_id = $2", &[&owner, &chat_id, &muted]).await? > 0)
     }
 
     pub async fn unlink(&self, owner: &str, chat_id: i64) -> ApiResult<bool> {
@@ -128,28 +135,25 @@ impl Telegram {
         Ok(client.execute("DELETE FROM telegram_chat WHERE owner = $1 AND chat_id = $2", &[&owner, &chat_id]).await? > 0)
     }
 
-    /// Queue a message to every chat this browser has linked, written in that
-    /// chat's own hours. Dropped when the queue is full: an alert is not worth
-    /// stalling the watcher for.
-    pub async fn send_to_owner(&self, owner: &str, text: impl Fn(i32) -> String) {
+    /// Queue a message to every chat this browser has linked and not turned
+    /// off, written in that chat's own hours; whether any was. Dropped when the
+    /// queue is full: an alert is not worth stalling the watcher for.
+    pub async fn send_to_owner(&self, owner: &str, text: impl Fn(i32) -> String) -> bool {
         let chats = match self.chats(owner).await {
             Ok(chats) => chats,
             Err(e) => {
                 tracing::warn!(error = %e.1, "reading the chats to notify");
-                return;
+                return false;
             }
         };
-        if chats.is_empty() {
-            // Silence here is what makes a missing link hard to see: an alert
-            // fires, nothing arrives, and no line says why.
-            tracing::info!(owner = short_owner(owner), "nothing told: this browser has no telegram chat linked");
-            return;
-        }
-        for chat in chats {
+        let mut told = false;
+        for chat in chats.into_iter().filter(|c| !c.muted) {
+            told = true;
             if self.out.try_send((chat.chat_id, text(chat.utc_offset), chat.clear_after_hours)).is_err() {
                 tracing::warn!(chat = chat.chat_id, "telegram queue full, message dropped");
             }
         }
+        told
     }
 }
 
@@ -598,13 +602,13 @@ fn condition_label(condition: &str) -> &str {
     }
 }
 
-/// Tell the reader an alert fired, if they linked a chat for it.
-pub async fn notify_fired(telegram: Option<&Arc<Telegram>>, owner: &str, alert: &tokio_postgres::Row, value: f64, at: i64, approach: Option<f64>) {
-    let Some(telegram) = telegram else { return };
+/// Tell the reader an alert fired, wherever they asked to be told.
+pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: &str, alert: &tokio_postgres::Row, value: f64, at: i64, approach: Option<f64>) {
+    let Some(notify) = notify else { return };
     let (market, condition): (String, String) = (alert.get(1), alert.get(2));
     let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get(4), alert.get(9));
     let from = start.or(approach);
-    telegram.send_to_owner(owner, |offset| alert_text(&market, &condition, level, value, from, note.as_deref(), at, offset)).await;
+    notify.send_to_owner(owner, |offset| alert_text(&market, &condition, level, value, from, note.as_deref(), at, offset)).await;
 }
 
 // ---------------------------------------------------------------- the API
@@ -620,7 +624,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
         "enabled": true,
         "bot": telegram.bot(),
         "maxClearHours": MAX_CLEAR_HOURS,
-        "chats": chats.iter().map(|c| json!({ "chatId": c.chat_id, "name": c.name, "linkedAt": c.linked_at, "offsetMinutes": c.utc_offset, "zone": c.zone, "clearAfterHours": c.clear_after_hours })).collect::<Vec<_>>(),
+        "chats": chats.iter().map(|c| json!({ "chatId": c.chat_id, "name": c.name, "linkedAt": c.linked_at, "offsetMinutes": c.utc_offset, "zone": c.zone, "clearAfterHours": c.clear_after_hours, "muted": c.muted })).collect::<Vec<_>>(),
     })))
 }
 
@@ -676,6 +680,14 @@ pub async fn test(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     let now = now_ms();
     telegram.send_to_owner(&owner, |offset| format!("tradoor test message — {}. Alerts will arrive like this.", stamp(now, offset))).await;
     Ok(Json(json!({ "sent": chats.len() })))
+}
+
+/// `PATCH /api/telegram/{chat_id}`: `{muted}` turns one chat off or back on.
+pub async fn set_muted(State(state): State<AppState>, headers: HeaderMap, Path(chat_id): Path<i64>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let muted = body["muted"].as_bool().ok_or_else(|| ApiError::bad_request("muted must be true or false"))?;
+    let changed = enabled(&state)?.set_muted(&owner, chat_id, muted).await?;
+    Ok(Json(json!({ "changed": changed })))
 }
 
 /// `DELETE /api/telegram/{chat_id}`: stop sending to one chat.

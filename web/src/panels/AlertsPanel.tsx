@@ -112,8 +112,9 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
   const [telegramMissing, setTelegramMissing] = createSignal(false);
   const readTelegram = async () => {
     try {
-      const state = await api.telegram();
-      setTelegramMissing(state.enabled && state.chats.length === 0);
+      const [telegram, discord] = await Promise.all([api.telegram(), api.discord()]);
+      const reached = telegram.chats.some((c) => !c.muted) || discord.users.some((u) => !u.muted);
+      setTelegramMissing((telegram.enabled || discord.enabled) && !reached);
     } catch {
       setTelegramMissing(false);
     }
@@ -197,7 +198,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
       />
       <Show when={telegramMissing()}>
         <button class="al-notice" onClick={() => setOverlay({ kind: 'settings' })}>
-          {tl('▲ Alerts are not going to Telegram — this browser has no chat linked. Connect it in Settings.')}
+          {tl('▲ Alerts are not reaching your phone — nothing is connected and turned on. Connect Telegram or Discord in Settings.')}
         </button>
       </Show>
       <div class="toolbar">

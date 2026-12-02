@@ -1,6 +1,6 @@
 import { setSettingsSection, settingsSection, setSmoothZoom, smoothZoom } from '../app/ui';
 import { createSignal, For, type JSX, lazy, onCleanup, Show } from 'solid-js';
-import { api, errorText, type TelegramStatus } from '../lib/api';
+import { api, type DiscordStatus, errorText, type TelegramStatus } from '../lib/api';
 import { OWNER_PATTERN, ownerId, session, switchOwner } from '../lib/owner';
 import { ALL_EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { Icon, type IconName } from '../lib/icons';
@@ -312,19 +312,23 @@ function TelegramSection() {
 
   return (
     <>
-      <h2>{tl('Telegram alerts')}</h2>
-      <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach these chats whether or not a tab is open.')}</p>
+      <h2>{tl('Notifications')}</h2>
+      <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach your phone whether or not a tab is open. Connect Telegram, Discord or both, and turn each one on or off.')}</p>
       <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
         {(s) => (
           <Show when={s().enabled} fallback={<div class="set-card dim">{tl('This server has no Telegram bot set up. Give it one with TRADOOR_TELEGRAM_TOKEN.')}</div>}>
             <div class="set-card">
-              <h3>{tl('Chats')}</h3>
+              <h3>{tl('Telegram')}</h3>
               <For each={s().chats} fallback={<div class="dim">{tl('No chat yet. Signing in with Telegram links yours, or connect one here.')}</div>}>
                 {(chat) => (
                   <div class="set-row">
                     <Icon name="send" size={13} />
                     <span class="grow">{chat.name ?? tlf('Chat {0}', chat.chatId)}</span>
                     <span class="num dim">{tl('linked')} {formatDateTime(chat.linkedAt).slice(0, 16)}</span>
+                    <label class="check" data-tip="Off keeps the chat linked but sends it nothing">
+                      <input type="checkbox" checked={!chat.muted} onChange={(e) => void act(() => api.telegramMute(chat.chatId, !e.currentTarget.checked), e.currentTarget.checked ? 'Turned on.' : 'Turned off.')} />
+                      {tl('On')}
+                    </label>
                     <button class="btn" onClick={() => void act(() => api.telegramUnlink(chat.chatId), 'Disconnected.')}>
                       {tl('Disconnect')}
                     </button>
@@ -376,7 +380,111 @@ function TelegramSection() {
       </Show>
       <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
       <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+      <DiscordCard />
     </>
+  );
+}
+
+/**
+ * Alerts on Discord, for readers whose network blocks Telegram. Connecting
+ * opens Discord's authorize page in a new tab; the server adds the reader to
+ * the Tradoor Terminal server so its bot may message them, and this card reads
+ * the status again until the account appears.
+ */
+function DiscordCard() {
+  const [status, setStatus] = createSignal<DiscordStatus | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
+  const [note, setNote] = createSignal<string | null>(null);
+  const [waiting, setWaiting] = createSignal(false);
+
+  const load = async () => {
+    try {
+      const next = await api.discord();
+      if (next.users.length > (status()?.users.length ?? 0)) setWaiting(false);
+      setStatus(next);
+      const now = clock();
+      if (next.users.some((u) => u.offsetMinutes !== now.offsetMinutes || u.zone !== now.zone)) {
+        await api.discordClock(now);
+        setStatus(await api.discord());
+      }
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  void load();
+  // Only while Discord's page is out: nothing else changes the list.
+  const timer = setInterval(() => waiting() && void load(), 3_000);
+  onCleanup(() => clearInterval(timer));
+
+  const connect = async () => {
+    setError(null);
+    // Opened before the request, while the click still counts, so a popup blocker lets it through.
+    const tab = window.open('', '_blank');
+    try {
+      const { url } = await api.discordLink(clock());
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = url;
+      } else location.href = url;
+      setWaiting(true);
+    } catch (e) {
+      tab?.close();
+      setError(errorText(e));
+    }
+  };
+
+  const act = async (what: () => Promise<unknown>, done: string) => {
+    setError(null);
+    try {
+      await what();
+      setNote(done);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>}>
+      {(s) => (
+        <div class="set-card">
+          <h3>{tl('Discord')}</h3>
+          <Show when={s().enabled} fallback={<div class="dim">{tl('This server has no Discord bot set up.')}</div>}>
+            <For each={s().users} fallback={<div class="dim">{tl('Not connected. Connecting adds you to the Tradoor Terminal server, so the bot can send you direct messages.')}</div>}>
+              {(user) => (
+                <div class="set-row">
+                  <Icon name="send" size={13} />
+                  <span class="grow">{user.name ?? tl('Discord account')}</span>
+                  <span class="num dim">{tl('linked')} {formatDateTime(user.linkedAt).slice(0, 16)}</span>
+                  <label class="check" data-tip="Off keeps the account connected but sends it nothing">
+                    <input type="checkbox" checked={!user.muted} onChange={(e) => void act(() => api.discordMute(user.userId, !e.currentTarget.checked), e.currentTarget.checked ? 'Turned on.' : 'Turned off.')} />
+                    {tl('On')}
+                  </label>
+                  <button class="btn" onClick={() => void act(() => api.discordUnlink(user.userId), 'Disconnected.')}>
+                    {tl('Disconnect')}
+                  </button>
+                </div>
+              )}
+            </For>
+            <div class="set-actions">
+              <button class="btn" onClick={() => void connect()}>
+                {s().users.length > 0 ? tl('Connect another account') : tl('Connect Discord')}
+              </button>
+              <Show when={s().users.length > 0}>
+                <button class="btn" onClick={() => void act(() => api.discordTest(), 'Test message sent.')}>
+                  {tl('Send a test')}
+                </button>
+              </Show>
+              <Show when={waiting()}>
+                <span class="warn">{tl('waiting for Discord…')}</span>
+              </Show>
+            </div>
+          </Show>
+          <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
+          <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+        </div>
+      )}
+    </Show>
   );
 }
 
@@ -756,7 +864,7 @@ function OwnerRows() {
 
 const SECTIONS: { id: string; label: string; icon: IconName }[] = [
   { id: 'account', label: 'Account', icon: 'user' },
-  { id: 'telegram', label: 'Telegram', icon: 'send' },
+  { id: 'telegram', label: 'Notifications', icon: 'alarm' },
   // Signed in with Telegram only: an account to keep the trading accounts with.
   { id: 'trading', label: 'Trading accounts', icon: 'layers' },
   { id: 'general', label: 'General', icon: 'settings' },

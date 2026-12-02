@@ -522,6 +522,25 @@ export interface TelegramChat {
   zone: string | null;
   /** Hours a message stays before the bot takes it back; null keeps them. */
   clearAfterHours: number | null;
+  /** Turned off here: still linked, told nothing. */
+  muted: boolean;
+}
+
+/** A Discord user an alert is sent to, in a direct message from the bot. */
+export interface DiscordUser {
+  /** Discord's id, kept as text: it is past what a number holds exactly. */
+  userId: string;
+  name: string | null;
+  linkedAt: number;
+  offsetMinutes: number;
+  zone: string | null;
+  muted: boolean;
+}
+
+export interface DiscordStatus {
+  /** Whether the server was given the Discord bot's keys at all. */
+  enabled: boolean;
+  users: DiscordUser[];
 }
 
 /** The reader's clock, as the page reads it now. */
@@ -672,6 +691,13 @@ export const api = {
   telegramClearing: (clearAfterHours: number | null) => json<{ chats: number }>('/api/telegram', { method: 'PATCH', body: { clearAfterHours } }),
   telegramTest: () => json<{ sent: number }>('/api/telegram/test', { method: 'POST' }),
   telegramUnlink: (chatId: number) => send(`/api/telegram/${chatId}`, { method: 'DELETE' }),
+  telegramMute: (chatId: number, muted: boolean) => json<{ changed: boolean }>(`/api/telegram/${chatId}`, { method: 'PATCH', body: { muted } }),
+  discord: () => json<DiscordStatus>('/api/discord'),
+  discordLink: (clock: Clock) => json<{ url: string; goodForMs: number }>('/api/discord/link', { method: 'POST', body: clock }),
+  discordClock: (clock: Clock) => json<{ users: number }>('/api/discord', { method: 'PATCH', body: clock }),
+  discordTest: () => json<{ sent: number }>('/api/discord/test', { method: 'POST' }),
+  discordMute: (userId: string, muted: boolean) => json<{ changed: boolean }>(`/api/discord/${userId}`, { method: 'PATCH', body: { muted } }),
+  discordUnlink: (userId: string) => send(`/api/discord/${userId}`, { method: 'DELETE' }),
   liquidations: (ticker: string) => json<LiquidationStats>(`/api/liquidations/${encodeURIComponent(ticker)}`),
   signals: () => json<SignalsState>('/api/signals'),
   signalStats: () => json<SignalStats>('/api/signals/stats'),

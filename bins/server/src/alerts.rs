@@ -200,7 +200,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
         let Some((fired, log)) = record_trigger(&client, &owner, id, value, now, approach).await? else {
             return Ok(Json(json!({ "alert": row_json(&row), "log": null })));
         };
-        crate::telegram::notify_fired(state.telegram.as_ref(), &owner, &fired, value, now, approach).await;
+        crate::telegram::notify_fired(state.notify.as_ref(), &owner, &fired, value, now, approach).await;
         return Ok(Json(json!({ "alert": row_json(&fired), "log": log_json(&log) })));
     }
 

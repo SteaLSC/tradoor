@@ -13,6 +13,7 @@ mod alerts;
 mod announce;
 mod api;
 mod catalog;
+mod discord;
 mod dns;
 mod drives;
 mod drawings;
@@ -31,6 +32,7 @@ mod indices;
 mod journal;
 mod limits;
 mod messenger;
+mod notify;
 mod liquidations;
 mod open_interest;
 mod presence;
@@ -82,6 +84,17 @@ struct Cli {
     /// Without it the Telegram section of Settings says it is not set up.
     #[arg(long, env = "TRADOOR_TELEGRAM_TOKEN", default_value = "", hide_env_values = true)]
     telegram_token: String,
+    /// A Discord bot (discord.com/developers): its token, the application's
+    /// client id and secret, and the server readers are added to so the bot may
+    /// write to them. Without all four the Discord section says it is not set up.
+    #[arg(long, env = "TRADOOR_DISCORD_TOKEN", default_value = "", hide_env_values = true)]
+    discord_token: String,
+    #[arg(long, env = "TRADOOR_DISCORD_CLIENT_ID", default_value = "")]
+    discord_client_id: String,
+    #[arg(long, env = "TRADOOR_DISCORD_CLIENT_SECRET", default_value = "", hide_env_values = true)]
+    discord_client_secret: String,
+    #[arg(long, env = "TRADOOR_DISCORD_GUILD_ID", default_value = "")]
+    discord_guild_id: String,
     /// The site's address (https://your-domain), for the link in a Telegram
     /// message that opens its chart. Without it the messages carry none.
     #[arg(long, env = "TRADOOR_SITE_URL", default_value = "")]
@@ -203,13 +216,21 @@ async fn main() -> anyhow::Result<()> {
             let announcements = announce::Board::load(pool.clone()).await?;
             let messenger = messenger::Messenger::load(pool.clone()).await?;
             let telegram = if token.is_empty() { None } else { Some(telegram::Telegram::start(pool.clone(), token, &doh, sessions.clone())?) };
+            let discord_keys = [&cli.discord_token, &cli.discord_client_id, &cli.discord_client_secret, &cli.discord_guild_id].map(|k| k.trim().to_string());
+            let discord = if discord_keys.iter().any(|k| k.is_empty()) {
+                None
+            } else {
+                let [token, client_id, secret, guild] = discord_keys;
+                Some(discord::Discord::start(pool.clone(), token, client_id, secret, guild, &doh)?)
+            };
+            let notify = notify::Notifier::new(telegram.clone(), discord.clone());
             let catalog = Arc::new(catalog::Catalog::new(cli.binance_spot_rest.clone(), &doh)?);
             let indices = indices::Indices::start(pool.clone(), &doh, &cli.data_dir)?;
             catalog.list_indices(indices.clone());
             catalog.keep_fresh();
             let econ = econ::Calendar::start(&doh)?;
-            alert_watch::start(work.clone(), doh.clone(), catalog.clone(), telegram.clone());
-            let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), telegram.clone()));
+            alert_watch::start(work.clone(), doh.clone(), catalog.clone(), notify.clone());
+            let flow = Some(flow::Flow::start(work.clone(), doh.clone(), catalog.clone(), notify.clone()));
             footprint::Footprint::start(work.clone(), doh.clone(), catalog.clone());
             heatmap::Heatmap::start(work.clone(), doh.clone());
             heatmap_history::start(work.clone(), doh.clone());
@@ -217,7 +238,7 @@ async fn main() -> anyhow::Result<()> {
             footprint_history::start(work.clone(), &doh, cli.data_dir.join("footprint-archive"), history)?;
             journal::start(work.clone(), &doh, catalog.clone());
             let site = Some(cli.site_url.trim().to_string()).filter(|s| !s.is_empty());
-            signals::start(work.clone(), &doh, catalog.clone(), telegram.clone(), site);
+            signals::start(work.clone(), &doh, catalog.clone(), notify.clone(), site);
             let training = training::Live::new();
             training::start(work.clone(), doh.clone(), training.clone());
             let state = api::AppState {
@@ -225,6 +246,8 @@ async fn main() -> anyhow::Result<()> {
                 open_interest,
                 flow,
                 telegram,
+                discord,
+                notify,
                 liquidations: (!tickers.is_empty()).then(|| liquidations::Collector::start(work.clone(), tickers, doh.clone())),
                 pool,
                 work,
