@@ -28,7 +28,7 @@ import { setOverlay } from '../app/ui';
 import { readUsd, shortUsd } from '../lib/flow';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { toast } from '../lib/toasts';
-import type { FlowPanelState } from '../workspace/model';
+import type { FlowPanelState, FlowSortKey } from '../workspace/model';
 import { patchPanel } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
 
@@ -238,8 +238,35 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
       },
     ),
   );
-  /** The table's rows: the server's, then this browser's own. */
-  const rows = (): (FlowMarket & { local?: boolean })[] => [...markets(), ...local().map((m) => ({ ...m, local: true }))];
+  /** The table's rows: the server's, then this browser's own, in the column's order where one is chosen. */
+  const rows = (): (FlowMarket & { local?: boolean })[] => {
+    const all = [...markets(), ...local().map((m) => ({ ...m, local: true }))];
+    const sort = props.panel.sort;
+    if (!sort) return all;
+    const { by, dir } = sort;
+    // Exchanges A to Z first; a figure, the most bought first.
+    return by === 'market'
+      ? all.sort((a, b) => dir * venueLabel(a.market).localeCompare(venueLabel(b.market)))
+      : all.sort((a, b) => dir * (b[by] - a[by]));
+  };
+  /** Most bought first, then most sold first, then the server's order again. */
+  const sortBy = (by: FlowSortKey) => {
+    const now = props.panel.sort;
+    patchPanel(props.panel.id, { sort: now?.by !== by ? { by, dir: 1 } : now.dir === 1 ? { by, dir: -1 } : undefined });
+  };
+  const Head = (p: { by: FlowSortKey; label: string; right?: boolean }) => (
+    <button
+      class="fl-sort"
+      classList={{ r: p.right, on: props.panel.sort?.by === p.by }}
+      data-tip={p.by === 'market' ? 'Sort by exchange' : 'Sort: most bought first, then most sold, then as the server lists them'}
+      onClick={() => sortBy(p.by)}
+    >
+      {p.label}
+      <Show when={props.panel.sort?.by === p.by}>
+        <span class="arrow">{props.panel.sort!.dir === 1 ? (p.by === 'market' ? '↓' : '▼') : p.by === 'market' ? '↑' : '▲'}</span>
+      </Show>
+    </button>
+  );
   const events = (): FlowEvent[] => state()?.events ?? [];
   /** The markets being weighed for this reader: the rest are only watched. */
   const told = () => markets().filter((m) => m.notify).length;
@@ -441,12 +468,12 @@ export function FlowPanel(props: { panel: FlowPanelState }) {
 
       <div class="flow-table">
         <div class="flow-head">
-          <span>{shown()} {tl('· net taker flow')}</span>
-          <span class="r">{tl('1m')}</span>
-          <span class="r">{tl('1h')}</span>
-          <span class="r">{tl('4h')}</span>
-          <span class="r">{tl('12h')}</span>
-          <span class="r">{tl('24h')}</span>
+          <Head by="market" label={`${shown()} ${tl('· net taker flow')}`} />
+          <Head by="minute" label={tl('1m')} right />
+          <Head by="h1" label={tl('1h')} right />
+          <Head by="h4" label={tl('4h')} right />
+          <Head by="h12" label={tl('12h')} right />
+          <Head by="day" label={tl('24h')} right />
         </div>
         <For each={rows()} fallback={<div class="empty">{error() ?? tl('This server follows no market’s flow.')}</div>}>
           {(m) => (

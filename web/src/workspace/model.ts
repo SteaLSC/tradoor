@@ -178,7 +178,12 @@ export interface FlowPanelState extends PanelBase {
   coin: string;
   /** The coins' order along the toolbar, as dragged; the rest follow in the server's. */
   order: string[];
+  /** The table sorted by a column, most bought first (-1 most sold or Z–A); none in the server's order. */
+  sort?: { by: FlowSortKey; dir: 1 | -1 };
 }
+
+export type FlowSortKey = 'market' | 'minute' | 'h1' | 'h4' | 'h12' | 'day';
+const FLOW_SORT_KEYS: readonly FlowSortKey[] = ['market', 'minute', 'h1', 'h4', 'h12', 'day'];
 
 /** Patterns the server's screener found; see panels/SignalsPanel. */
 export interface SignalsPanelState extends PanelBase {
@@ -479,6 +484,8 @@ function readPanel(id: string, raw: unknown): Panel | null {
   } else if (p.type === 'flow') {
     if (typeof raw.coin === 'string' && /^[A-Z0-9]{1,20}$/.test(raw.coin)) p.coin = raw.coin;
     if (Array.isArray(raw.order)) p.order = [...new Set(raw.order.filter((c: unknown): c is string => typeof c === 'string' && /^[A-Z0-9]{1,20}$/.test(c)))].slice(0, 20);
+    const sort = raw.sort as { by?: unknown; dir?: unknown } | undefined;
+    if (isObj(sort) && FLOW_SORT_KEYS.includes(sort.by as FlowSortKey) && (sort.dir === 1 || sort.dir === -1)) p.sort = { by: sort.by as FlowSortKey, dir: sort.dir };
   } else if (p.type === 'signals') {
     if (raw.side === 'bear' || raw.side === 'bull') p.side = raw.side;
     if (raw.view === 'record') p.view = 'record';

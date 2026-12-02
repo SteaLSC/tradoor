@@ -1422,6 +1422,10 @@ table.venues tr.off td { color: var(--dim); }
 @container (max-width: 440px) { .flow .flow-head, .flow .flow-line { grid-template-columns: minmax(0, 1fr) repeat(5, 49px); gap: 3px; padding: 4px 6px; font-size: .625rem; } }
 .flow .flow-head > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow .flow-head { position: sticky; top: 0; z-index: 1; background: var(--surface); color: var(--muted); border-bottom: 1px solid var(--border); }
+.flow .fl-sort { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow .fl-sort.r { justify-content: flex-end; }
+.flow .fl-sort:hover, .flow .fl-sort.on { color: var(--text); }
+.flow .fl-sort .arrow { flex: none; font-size: .5625rem; color: var(--accent); }
 .flow .flow-line { border-bottom: 1px solid color-mix(in oklab, var(--border) 50%, transparent); }
 /* Counted in this browser, not by the server: an edge says so. */
 .flow .flow-line.local { box-shadow: inset 2px 0 0 color-mix(in oklab, var(--muted) 45%, transparent); }
