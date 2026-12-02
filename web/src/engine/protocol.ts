@@ -115,7 +115,9 @@ export type ChartEvent =
   | { type: 'paneWeights'; value: string }
   | { type: 'footprintTable'; value: number }
   | { type: 'autoScale'; value: boolean }
-  | { type: 'alertMoved'; id: number; price: number };
+  | { type: 'alertMoved'; id: number; price: number }
+  /** Liquidations the page is to read and pass back: exchanges besides Binance and Bybit, for a coin the server does not follow. */
+  | { type: 'liquidationsDirect'; markets: string[] };
 
 export interface ChartStatus {
   loading: boolean;
@@ -382,6 +384,7 @@ export type ToWorker =
   | { t: 'loseGpu'; id: string; ms: number }
   /** The ticker's perpetual on each exchange that lists it, for the liquidation feed. */
   | { t: 'liquidationMarkets'; id: string; markets: string[] }
+  | { t: 'liquidated'; id: string; usd: number; long: boolean; venue: string }
   | { t: 'call'; req: number; name: CallName; args: unknown };
 
 export type FromWorker =

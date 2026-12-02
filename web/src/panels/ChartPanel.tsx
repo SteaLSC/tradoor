@@ -1001,6 +1001,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
       current = false;
     });
     const post = (products: readonly Product[] | null) => {
+      // What the page read for the last market's chart stops with it.
+      if (current) readLiquidations([]);
       // A ratio has no ticker of its own whose liquidations could be followed.
       if (current) send({ t: 'liquidationMarkets', id: sid, markets: isRatio(m) ? [] : liquidationVenues(m, products).flatMap((v) => (v.market ? [v.market] : [])) });
     };
@@ -1549,8 +1551,26 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         break;
       case 'needHistory':
         break;
+      case 'liquidationsDirect':
+        readLiquidations(e.markets);
+        break;
     }
   }
+  /** The exchanges the chart's worker leaves to the page: read here, each hit passed back. */
+  let liquidationOffs: (() => void)[] = [];
+  const readLiquidations = (markets: string[]) => {
+    for (const off of liquidationOffs) off();
+    const offs: (() => void)[] = (liquidationOffs = []);
+    if (markets.length === 0) return;
+    void import('../lib/liquidation-direct').then((d) => {
+      if (offs !== liquidationOffs) return;
+      for (const m of markets) {
+        const venue = m.slice(0, m.indexOf(':'));
+        offs.push(d.listen(m, (_, price, qty, long) => send({ t: 'liquidated', id: sid, usd: price * qty, long, venue }), () => {}));
+      }
+    });
+  };
+  onCleanup(() => readLiquidations([]));
 
   // ---------------------------------------------------------------- layers
 

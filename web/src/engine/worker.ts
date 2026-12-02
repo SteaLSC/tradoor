@@ -670,15 +670,24 @@ class Slot {
     );
   }
 
+  /** One the page read on an exchange this file does not. */
+  passedOn(usd: number, long: boolean, venue: string): void {
+    if (this.liquidationMarkets.some((m) => m.startsWith(`${venue}:`))) this.liquidated(usd, long, markIndex(venue));
+  }
+
   /** One just now: no part of a chart in a replay, which stands in the past. */
   private liquidated(usd: number, long: boolean, mark: number): void {
     if (this.replayAt === null) this.engine.push_liquidation(usd, long, mark, Date.now());
   }
 
   private watchDirectly(markets: string[]): void {
+    // Binance's and Bybit's here; the rest the page reads (lib/liquidation-direct), kept out of this file.
+    const rest = markets.filter((m) => !/^(binance|bybit)-perp:/.test(m));
+    // The page lets go of them itself when it sends the next market's list.
+    if (rest.length > 0) post({ t: 'event', id: this.id, event: { type: 'liquidationsDirect', markets: rest } });
     for (const market of markets) {
       const ref = parseMarket(market);
-      if (!ref?.venue.endsWith('perp')) continue;
+      if (!ref?.venue.endsWith('perp') || rest.includes(market)) continue;
       const mark = markIndex(ref.venue);
       this.liquidationOff.push(
         hub.subscribe(
@@ -1644,6 +1653,9 @@ function handle(msg: ToWorker): void {
       break;
     case 'liquidationMarkets':
       slot.watchLiquidations(msg.markets);
+      break;
+    case 'liquidated':
+      slot.passedOn(msg.usd, msg.long, msg.venue);
       break;
     case 'market':
       slot.asked = `${msg.market} ${msg.timeframe}`;
