@@ -413,6 +413,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .notify-row { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 2px 0 2px 27px; color: var(--muted); }
 .notify-row .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .notify-row.off .who { color: var(--dim); text-decoration: line-through; }
+.notify-row .since { font-size: .6875rem; }
+.notify-row .switch { margin: 0 4px; }
 .notify-card .set-actions { padding-left: 27px; }
 .set-card.danger { border-color: color-mix(in oklab, var(--bear) 35%, var(--border)); }
 .set-card .note { padding: 0; }

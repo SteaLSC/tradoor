@@ -352,11 +352,15 @@ function TelegramSection() {
                 {(chat) => (
                   <div class="notify-row" classList={{ off: chat.muted }}>
                     <span class="who">{chat.name ?? tlf('Chat {0}', chat.chatId)}</span>
-                    <span class="num dim">{tl('since')} {formatDateTime(chat.linkedAt).slice(0, 10)}</span>
-                    <label class="check" data-tip="Off keeps the chat linked but sends it nothing">
-                      <input type="checkbox" checked={!chat.muted} onChange={(e) => void act(() => api.telegramMute(chat.chatId, !e.currentTarget.checked), e.currentTarget.checked ? 'Turned on.' : 'Turned off.')} />
-                      {tl('On')}
-                    </label>
+                    <span class="since num dim">{tl('since')} {formatDateTime(chat.linkedAt).slice(0, 10)}</span>
+                    <button
+                      class="switch"
+                      classList={{ on: !chat.muted }}
+                      role="switch"
+                      aria-checked={!chat.muted}
+                      data-tip={chat.muted ? 'Off: still linked, sent nothing. Click to turn on' : 'On. Click to stop sending here without disconnecting'}
+                      onClick={() => void act(() => api.telegramMute(chat.chatId, !chat.muted), chat.muted ? 'Turned on.' : 'Turned off.')}
+                    />
                     <button class="btn" onClick={() => void act(() => api.telegramUnlink(chat.chatId), 'Disconnected.')}>
                       {tl('Disconnect')}
                     </button>
@@ -489,11 +493,15 @@ function DiscordCard() {
               {(user) => (
                 <div class="notify-row" classList={{ off: user.muted }}>
                   <span class="who">{user.name ?? tl('Discord account')}</span>
-                  <span class="num dim">{tl('since')} {formatDateTime(user.linkedAt).slice(0, 10)}</span>
-                  <label class="check" data-tip="Off keeps the account connected but sends it nothing">
-                    <input type="checkbox" checked={!user.muted} onChange={(e) => void act(() => api.discordMute(user.userId, !e.currentTarget.checked), e.currentTarget.checked ? 'Turned on.' : 'Turned off.')} />
-                    {tl('On')}
-                  </label>
+                  <span class="since num dim">{tl('since')} {formatDateTime(user.linkedAt).slice(0, 10)}</span>
+                  <button
+                    class="switch"
+                    classList={{ on: !user.muted }}
+                    role="switch"
+                    aria-checked={!user.muted}
+                    data-tip={user.muted ? 'Off: still connected, sent nothing. Click to turn on' : 'On. Click to stop sending here without disconnecting'}
+                    onClick={() => void act(() => api.discordMute(user.userId, !user.muted), user.muted ? 'Turned on.' : 'Turned off.')}
+                  />
                   <button class="btn" onClick={() => void act(() => api.discordUnlink(user.userId), 'Disconnected.')}>
                     {tl('Disconnect')}
                   </button>
