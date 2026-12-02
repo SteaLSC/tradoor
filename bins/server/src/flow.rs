@@ -290,6 +290,27 @@ impl Flow {
         out
     }
 
+    /// What each reader is weighed against: the sizes they set, and on the
+    /// rest of the same coin's markets, ones added after they set them, the
+    /// usual size, quietly, so a new exchange crosses without a visit to the gear.
+    fn weighed(&self) -> Vec<Watch> {
+        let set = self.watches.lock().map(|w| w.clone()).unwrap_or_default();
+        let mut groups = vec![btc_markets()];
+        if let Ok(coins) = self.coins.lock() {
+            groups.extend(coins.iter().map(|c| c.markets.clone()));
+        }
+        let mut out = set.clone();
+        for watch in &set {
+            let Some(group) = groups.iter().find(|g| g.contains(&watch.market)) else { continue };
+            for market in group {
+                if !out.iter().any(|w| w.owner == watch.owner && w.market == *market) {
+                    out.push(Watch { owner: watch.owner.clone(), market: market.clone(), threshold: self.default_threshold(market), notify: false });
+                }
+            }
+        }
+        out
+    }
+
     fn follows(&self, market: &str) -> bool {
         self.followed().iter().any(|m| m == market)
     }
@@ -626,8 +647,7 @@ async fn weigh(flow: Arc<Flow>) {
     loop {
         sleep(WEIGH).await;
         let now = flow.now();
-        let watches = flow.watches.lock().map(|w| w.clone()).unwrap_or_default();
-        for watch in watches {
+        for watch in flow.weighed() {
             let Some((_, delta, price)) = now.iter().find(|(m, _, _)| *m == watch.market) else { continue };
             let (delta, price) = (*delta, *price);
             let buying = delta > 0.0;
