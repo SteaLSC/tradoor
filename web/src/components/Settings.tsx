@@ -1090,11 +1090,11 @@ function OwnerRows() {
   );
 }
 
-const SECTIONS: { id: string; label: string; icon: IconName }[] = [
+const SECTIONS: { id: string; label: string; icon: IconName; short?: string }[] = [
   { id: 'account', label: 'Account', icon: 'user' },
-  { id: 'telegram', label: 'Notifications', icon: 'alarm' },
+  { id: 'telegram', label: 'Notifications', icon: 'alarm', short: 'Notify' },
   // Signed in with Telegram only: an account to keep the trading accounts with.
-  { id: 'trading', label: 'Trading accounts', icon: 'layers' },
+  { id: 'trading', label: 'Trading accounts', icon: 'layers', short: 'Trading' },
   { id: 'general', label: 'General', icon: 'settings' },
   { id: 'themes', label: 'Themes', icon: 'droplet' },
   { id: 'layouts', label: 'Layouts', icon: 'layout' },
@@ -1135,7 +1135,8 @@ export function Settings(props: { onClose(): void }) {
               {(s) => (
                 <button classList={{ on: section() === s.id }} onClick={() => setSection(s.id)}>
                   <Icon name={s.icon} size={14} />
-                  <span>{tl(s.label)}</span>
+                  <span class="full">{tl(s.label)}</span>
+                  <Show when={s.short}>{(short) => <span class="short">{tl(short())}</span>}</Show>
                 </button>
               )}
             </For>
