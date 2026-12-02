@@ -71,6 +71,7 @@
     const d = s.discord ?? {};
     set('dc-bot', d.bot ? '● bot on' : '● no bot set up', d.bot ? 'ok' : 'warn');
     set('dc-accounts', typeof d.accounts === 'number' ? `${n(d.accounts)} · ${n(d.browsers)}` : '–');
+    set('dc-signins', n(d.signIns));
     set('dc-on', n(d.on));
     set('dc-new', n(d.newToday));
     set('dc-sent', typeof d.sent === 'number' ? `${n(d.sent)} · ${n(d.sentToday)}` : '–');

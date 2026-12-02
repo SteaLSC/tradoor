@@ -468,19 +468,24 @@ async fn ask_to_sign_in(telegram: &Telegram, update: &Incoming, code: &str) -> O
     let Some(user) = update.user.filter(|_| update.private) else {
         return Some("Sign in from a private chat with the bot, not a group.".to_string());
     };
-    match account::opened(&telegram.pool, code, user).await {
-        Ok(true) => {}
-        Ok(false) => return Some("That sign-in link has expired or was already used. Press Sign in with Telegram in tradoor again.".to_string()),
+    let mode = match account::opened(&telegram.pool, code, user).await {
+        Ok(Some(mode)) => mode,
+        Ok(None) => return Some("That sign-in link has expired or was already used. Press Sign in with Telegram in tradoor again.".to_string()),
         Err(e) => {
             tracing::warn!(error = %e, "opening a sign-in");
             return Some("Something went wrong here; try the link again in a moment.".to_string());
         }
-    }
+    };
+    let (text, yes) = if mode == "link" {
+        ("A browser signed in to a Tradoor Terminal account asked to add this Telegram as another way to sign in to it.\n\nWas this you, just now?", "Yes, link it")
+    } else {
+        ("A browser asked to sign in to tradoor as you. It will get your drawings, layout, watchlists and alerts.\n\nWas this you, just now?", "Yes, sign in")
+    };
     let body = json!({
         "chat_id": update.chat_id,
-        "text": "A browser asked to sign in to tradoor as you. It will get your drawings, layout, watchlists and alerts.\n\nWas this you, just now?",
+        "text": text,
         "reply_markup": { "inline_keyboard": [[
-            { "text": "Yes, sign in", "callback_data": format!("in:{code}:y") },
+            { "text": yes, "callback_data": format!("in:{code}:y") },
             { "text": "No", "callback_data": format!("in:{code}:n") },
         ]] },
     });
@@ -499,10 +504,12 @@ async fn pressed(telegram: &Telegram, press: &Pressed) {
     };
     let (toast, text) = if yes {
         match account::confirm(&telegram.pool, code, press.user, press.chat_id, press.name.as_deref()).await {
-            Ok(Some(owner)) => {
+            Ok(Some(account::Confirmed::SignedIn(owner))) => {
                 telegram.sessions.add_account(&owner);
                 ("Signed in", "Signed in. Your drawings, layout and alerts are opening in that browser now, and your alerts come to this chat. Send /signout here to sign every browser out.")
             }
+            Ok(Some(account::Confirmed::Linked)) => ("Linked", "Linked. This Telegram now also opens that Tradoor Terminal account, and its alerts come to this chat."),
+            Ok(Some(account::Confirmed::Elsewhere)) => ("Already an account", "This Telegram already opens another Tradoor Terminal account. Go back to Settings → Account in that browser to choose which of the two to keep."),
             Ok(None) => ("Expired", "That sign-in has expired. Press Sign in with Telegram in tradoor again."),
             Err(e) => {
                 tracing::warn!(error = %e, "confirming a sign-in");

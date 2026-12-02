@@ -571,12 +571,35 @@ export interface Clock {
 export interface AccountStatus {
   telegram: boolean;
   bot: string | null;
+  /** Whether signing in with Discord is on offer here. */
+  discord?: boolean;
   /** The account and how many browsers are signed in to it. */
-  account: { name: string | null; since: number; devices?: number; username?: string | null } | null;
+  account: {
+    name: string | null;
+    since: number;
+    devices?: number;
+    username?: string | null;
+    /** The key this browser signed in with. */
+    via?: string | null;
+    /** Every way into the account. */
+    keys?: { provider: string; name: string | null; since: number }[];
+  } | null;
 }
 
+/** What one account of two being joined holds. */
+export interface Holdings {
+  since: number | null;
+  keys: { provider: string; name: string | null }[];
+  drawings: number;
+  alerts: number;
+  trades: number;
+}
+
+/** How linking a key ended, or a sign-in on Discord's page. */
+export type Linked = { state: 'waiting' | 'linked' | 'gone' | 'connected' } | { state: 'elsewhere'; offer: string } | { state: 'done'; session: string };
+
 /** A sign-in waiting on the reader's yes in Telegram, done with a session for this browser, or gone. */
-export type SignIn = { state: 'waiting' } | { state: 'done'; session: string; name: string | null } | { state: 'gone' };
+export type SignIn = { state: 'waiting' } | { state: 'done'; session: string; name: string | null } | { state: 'gone' } | { state: 'linked' } | { state: 'elsewhere'; offer: string };
 
 export interface TelegramStatus {
   /** Whether the server was given a bot token at all. */
@@ -686,7 +709,7 @@ export const api = {
   restartAlerts: () => json<{ restarted: number }>('/api/alerts/restart', { method: 'POST' }),
   clearAlertLog: () => send('/api/alerts/log', { method: 'DELETE' }),
   account: () => json<AccountStatus>('/api/account'),
-  signIn: (clock: Clock) => json<{ code: string; url: string; goodForMs: number }>('/api/account/signin', { method: 'POST', body: clock }),
+  signIn: (clock: Clock, link?: boolean) => json<{ code: string; url: string; goodForMs: number }>('/api/account/signin', { method: 'POST', body: { ...clock, link } }),
   signedIn: (code: string) => json<SignIn>(`/api/account/signin/${encodeURIComponent(code)}`),
   signOut: () => send('/api/account/session', { method: 'DELETE' }),
   signOutEverywhere: () => json<{ signedOut: number }>('/api/account/sessions', { method: 'DELETE' }),

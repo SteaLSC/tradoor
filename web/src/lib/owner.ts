@@ -60,6 +60,22 @@ export function holdSession(token: string): void {
   location.reload();
 }
 
+/**
+ * Discord's page took the tab a sign-in began in, so no tab was left waiting
+ * for it: its link home carries the sign-in (`?discord=`), collected here once.
+ */
+export async function collectDiscord(): Promise<void> {
+  const state = new URLSearchParams(location.search).get('discord');
+  if (!state || !/^[a-z0-9]{8,64}$/.test(state)) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  try {
+    const got = await (await fetch(`/api/discord/collect/${state}`, { headers: authHeaders() })).json();
+    if (got.state === 'done' && typeof got.session === 'string') holdSession(got.session);
+  } catch {
+    // Nothing kept: the sign-in can be started again from Settings.
+  }
+}
+
 let leaving = false;
 
 /**
@@ -85,4 +101,4 @@ export function takeNotice(): string | null {
 }
 
 /** The server's answer when what this browser holds no longer opens anything. */
-export const SIGNED_OUT = 'Signed out of this browser. Sign in with Telegram in Settings to open your account here again.';
+export const SIGNED_OUT = 'Signed out of this browser. Sign in in Settings → Account to open your account here again.';

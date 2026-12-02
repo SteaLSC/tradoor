@@ -166,28 +166,40 @@ impl Discord {
         self.bot(reqwest::Method::POST, &format!("/channels/{channel}/messages"), Some(body)).await
     }
 
-    /// Discord's authorize page for this browser, coming back to `redirect`.
-    pub async fn link(&self, owner: &str, redirect: &str, offset: i32, zone: Option<&str>) -> ApiResult<String> {
+    /// Discord's authorize page for this browser, coming back to `redirect`:
+    /// to connect alerts (`notify`), to sign in (`signin`), or to add Discord to
+    /// the account the session `session_hash` is signed in to (`link`).
+    pub async fn link(&self, owner: &str, redirect: &str, offset: i32, zone: Option<&str>, mode: &str, session_hash: Option<&str>) -> ApiResult<String> {
         let state = fresh_code();
         let client = self.pool.get().await?;
         client.execute("DELETE FROM discord_link WHERE created_at < $1", &[&(now_ms() - STATE_GOOD_FOR)]).await?;
         client
-            .execute("INSERT INTO discord_link (state, owner, redirect, created_at, utc_offset, zone) VALUES ($1, $2, $3, $4, $5, $6)", &[&state, &owner, &redirect, &now_ms(), &offset, &zone])
+            .execute(
+                "INSERT INTO discord_link (state, owner, redirect, created_at, utc_offset, zone, mode, session_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                &[&state, &owner, &redirect, &now_ms(), &offset, &zone, &mode, &session_hash],
+            )
             .await?;
         Ok(authorize_url(&self.client_id, redirect, &state))
     }
 
     /// The reader said yes on Discord's page: who they are, into the server,
-    /// a direct message opened, and a first message in it.
-    async fn finish(&self, code: &str, state: &str) -> anyhow::Result<Finished> {
+    /// a direct message opened; then, by what was asked, an account signed in
+    /// to or a key linked; and a first message.
+    async fn finish(&self, code: &str, state: &str, sessions: &crate::session::Sessions) -> anyhow::Result<Finished> {
         let row = {
             let client = self.pool.get().await?;
+            // Spent at once: a callback opened twice does the work once.
             client
-                .query_opt("DELETE FROM discord_link WHERE state = $1 AND created_at >= $2 RETURNING owner, redirect, utc_offset, zone", &[&state, &(now_ms() - STATE_GOOD_FOR)])
+                .query_opt(
+                    "UPDATE discord_link SET finished = true WHERE state = $1 AND NOT finished AND created_at >= $2 RETURNING owner, redirect, utc_offset, zone, mode, session_hash",
+                    &[&state, &(now_ms() - STATE_GOOD_FOR)],
+                )
                 .await?
         };
         let Some(row) = row else { return Ok(Finished::Stale) };
-        let (owner, redirect, offset, zone): (String, String, i32, Option<String>) = (row.get(0), row.get(1), row.get(2), row.get(3));
+        let (asker, redirect, offset, zone): (String, String, i32, Option<String>) = (row.get(0), row.get(1), row.get(2), row.get(3));
+        let (mode, session_hash): (String, Option<String>) = (row.get(4), row.get(5));
+        let site = redirect.trim_end_matches(CALLBACK_PATH).to_string();
 
         let form = form(&[("client_id", &self.client_id), ("client_secret", &self.client_secret), ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &redirect)]);
         let req = self.http.post(format!("{API}/oauth2/token")).header("content-type", "application/x-www-form-urlencoded").body(form);
@@ -197,16 +209,70 @@ impl Discord {
         let me = answer(self.http.get(format!("{API}/users/@me")).bearer_auth(&access).send().await, &access).await.map_err(|e| anyhow::anyhow!("users/@me: {e}"))?;
         let user_id: i64 = me["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("users/@me: no id"))?;
         let name = me["global_name"].as_str().or_else(|| me["username"].as_str()).map(|n| n.chars().take(64).collect::<String>());
+        let subject = user_id.to_string();
+
+        // Whose account this Discord is a key to, and whose alerts its messages are.
+        let client = self.pool.get().await?;
+        let held: Option<String> = client.query_opt("SELECT owner FROM account WHERE provider = 'discord' AND subject = $1", &[&subject]).await?.map(|r| r.get(0));
+        let (alerts_for, outcome) = match mode.as_str() {
+            "signin" => {
+                let owner = match held {
+                    Some(owner) => owner,
+                    None => {
+                        // A first sign-in makes the asking browser's id the account's, as Telegram's does.
+                        client
+                            .execute(
+                                "INSERT INTO account (provider, subject, owner, name, since, seen_at) VALUES ('discord', $1, $2, $3, $4, $4) ON CONFLICT (provider, subject) DO NOTHING",
+                                &[&subject, &asker, &name, &now_ms()],
+                            )
+                            .await?;
+                        sessions.add_account(&asker);
+                        asker.clone()
+                    }
+                };
+                tracing::info!(owner = crate::api::short_owner(&owner), "signed in with discord");
+                (Some(owner.clone()), json!({ "state": "signedin", "owner": owner }))
+            }
+            "link" => {
+                // The session that asked must still be this account's.
+                let live = session_hash.as_deref().and_then(|h| sessions.live_hash(h));
+                if live.as_deref() != Some(asker.as_str()) {
+                    (None, json!({ "state": "gone" }))
+                } else {
+                    match held {
+                        Some(other) if other != asker => {
+                            let offer = crate::account::offer(&client, session_hash.as_deref().unwrap_or_default(), &asker, &other).await?;
+                            (None, json!({ "state": "elsewhere", "offer": offer }))
+                        }
+                        held => {
+                            if held.is_none() {
+                                client
+                                    .execute(
+                                        "INSERT INTO account (provider, subject, owner, name, since, seen_at) VALUES ('discord', $1, $2, $3, $4, $4) ON CONFLICT (provider, subject) DO NOTHING",
+                                        &[&subject, &asker, &name, &now_ms()],
+                                    )
+                                    .await?;
+                            }
+                            tracing::info!(owner = crate::api::short_owner(&asker), "discord linked to an account");
+                            (Some(asker.clone()), json!({ "state": "linked" }))
+                        }
+                    }
+                }
+            }
+            _ => (Some(asker.clone()), json!({ "state": "connected" })),
+        };
+        client.execute("UPDATE discord_link SET outcome = $2 WHERE state = $1", &[&state, &outcome]).await?;
+        let Some(owner) = alerts_for else {
+            return Ok(Finished::Done { mode, outcome: outcome["state"].as_str().unwrap_or_default().to_string(), name, undelivered: None, site });
+        };
 
         // Already a member answers 204; either way they can be written to then.
         if let Err(e) = self.bot(reqwest::Method::PUT, &format!("/guilds/{}/members/{user_id}", self.guild), Some(json!({ "access_token": access }))).await {
             // Unknown Guild here means the bot was never invited to it, or the id is wrong.
             tracing::warn!(error = %e, guild = %self.guild, "adding a discord user to the server");
         }
-        let dm = self.bot(reqwest::Method::POST, "/users/@me/channels", Some(json!({ "recipient_id": user_id.to_string() }))).await.map_err(|e| anyhow::anyhow!("opening a direct message: {e}"))?;
+        let dm = self.bot(reqwest::Method::POST, "/users/@me/channels", Some(json!({ "recipient_id": subject }))).await.map_err(|e| anyhow::anyhow!("opening a direct message: {e}"))?;
         let dm_channel: i64 = dm["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("opening a direct message: no id"))?;
-
-        let client = self.pool.get().await?;
         client
             .execute(
                 "INSERT INTO discord_user (owner, user_id, name, dm_channel, linked_at, utc_offset, zone) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -222,14 +288,15 @@ impl Discord {
                 Some(undelivered(&e))
             }
         };
-        Ok(Finished::Linked { name, undelivered, site: redirect.trim_end_matches(CALLBACK_PATH).to_string() })
+        Ok(Finished::Done { mode, outcome: outcome["state"].as_str().unwrap_or_default().to_string(), name, undelivered, site })
     }
 }
 
 enum Finished {
     Stale,
-    /// Why the first message did not arrive, when it did not.
-    Linked { name: Option<String>, undelivered: Option<String>, site: String },
+    /// What was asked, how it ended (`connected`, `signedin`, `linked`,
+    /// `elsewhere`, `gone`), and why the first message did not arrive, if not.
+    Done { mode: String, outcome: String, name: Option<String>, undelivered: Option<String>, site: String },
 }
 
 /// Where Discord sends the reader back to, on whichever site they came from.
@@ -339,8 +406,10 @@ fn escape(text: &str) -> String {
 }
 
 /// The small page the reader lands on after Discord's.
-fn page(title: &str, body: &str, site: Option<&str>) -> Html<String> {
-    let back = site.map(|s| format!(r#"<p><a href="{}/">Back to Tradoor Terminal</a></p>"#, escape(s))).unwrap_or_default();
+/// `back` is the address of the link home: the site, or the site carrying a
+/// sign-in to collect when Discord's page took the tab the sign-in began in.
+fn page(title: &str, body: &str, back: Option<&str>) -> Html<String> {
+    let back = back.map(|b| format!(r#"<p><a href="{}">Back to Tradoor Terminal</a></p>"#, escape(b))).unwrap_or_default();
     Html(format!(
         r#"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{t}</title>
 <style>body{{font:15px/1.5 system-ui,sans-serif;background:#111418;color:#e4e7eb;display:grid;place-items:center;min-height:90vh;margin:0}}main{{max-width:30em;padding:1.5em}}h1{{font-size:1.2em}}a{{color:#84c50f}}</style>
@@ -375,8 +444,41 @@ pub async fn link(State(state): State<AppState>, headers: HeaderMap, body: Optio
     let site = origin(&headers).ok_or_else(|| ApiError::bad_request("the request carries no page origin to come back to"))?;
     let body = body.map_or(Value::Null, |Json(b)| b);
     let (offset, zone) = clock(&body);
-    let url = enabled(&state)?.link(&owner, &format!("{site}{CALLBACK_PATH}"), offset, zone).await?;
-    Ok(Json(json!({ "url": url, "goodForMs": STATE_GOOD_FOR })))
+    let session = crate::account::session_hash(&headers);
+    let mode = match body["mode"].as_str().unwrap_or("notify") {
+        "signin" if session.is_some() => return Err(ApiError::bad_request("this browser is signed in already: link Discord instead")),
+        "link" if session.is_none() => return Err(ApiError::bad_request("sign in first, then link Discord")),
+        m @ ("notify" | "signin" | "link") => m,
+        _ => return Err(ApiError::bad_request("mode must be notify, signin or link")),
+    };
+    let link_session = if mode == "link" { session.as_deref() } else { None };
+    let url = enabled(&state)?.link(&owner, &format!("{site}{CALLBACK_PATH}"), offset, zone, mode, link_session).await?;
+    Ok(Json(json!({ "url": url, "state": url.split("state=").nth(1).and_then(|r| r.split('&').next()).unwrap_or_default(), "goodForMs": STATE_GOOD_FOR })))
+}
+
+/// `GET /api/discord/collect/{state}`: how a sign-in or a link this browser
+/// started on Discord's page ended. A sign-in hands this browser a session of
+/// the account, once.
+pub async fn collect(State(state): State<AppState>, headers: HeaderMap, Path(link): Path<String>) -> ApiResult<Json<Value>> {
+    let owner = owner(&headers)?;
+    let client = state.pool.get().await?;
+    let row = client
+        .query_opt("SELECT finished, outcome FROM discord_link WHERE state = $1 AND owner = $2 AND created_at >= $3", &[&link, &owner, &(now_ms() - STATE_GOOD_FOR)])
+        .await?;
+    let Some(row) = row else { return Ok(Json(json!({ "state": "gone" }))) };
+    let Some(outcome) = row.get::<_, Option<Value>>(1).filter(|_| row.get::<_, bool>(0)) else { return Ok(Json(json!({ "state": "waiting" }))) };
+    client.execute("DELETE FROM discord_link WHERE state = $1", &[&link]).await?;
+    if outcome["state"] == "signedin" {
+        let account = outcome["owner"].as_str().unwrap_or_default();
+        let agent = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok());
+        let session = state.sessions.open(account, "discord", None, agent).await.map_err(|e| {
+            tracing::error!(error = %e, "opening a session");
+            ApiError(StatusCode::SERVICE_UNAVAILABLE, "signed in, but the session could not be kept — sign in again".into())
+        })?;
+        return Ok(Json(json!({ "state": "done", "session": session })));
+    }
+    // Never the other account's id: only how it went, and an offer to act on.
+    Ok(Json(json!({ "state": outcome["state"], "offer": outcome["offer"] })))
 }
 
 /// `PATCH /api/discord`: the reader's zone changed.
@@ -434,13 +536,26 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
         let why = if q.error.as_deref() == Some("access_denied") { "You chose not to connect. Nothing was changed." } else { "Discord did not say yes. Try again from Settings." };
         return page("Not connected", why, None);
     };
-    match discord.finish(code, link).await {
-        Ok(Finished::Linked { name, undelivered: None, site }) => {
+    match discord.finish(code, link, &state.sessions).await {
+        Ok(Finished::Done { mode, outcome, name, undelivered, site }) => {
+            let home = format!("{site}/");
+            let site = if mode == "signin" { format!("{site}/?discord={link}") } else { home };
             let who = name.map(|n| format!(" as {}", escape(&n))).unwrap_or_default();
-            page("Discord connected", &format!("Connected{who}. The bot sent you a direct message, and your alerts will arrive there. You can close this tab."), Some(&site))
+            let back = "Go back to the Tradoor Terminal tab you came from; you can close this one.";
+            let dm = match &undelivered {
+                Some(why) => format!(" No message reached you yet: {}", escape(why)),
+                None => String::new(),
+            };
+            match (mode.as_str(), outcome.as_str()) {
+                ("signin", _) => page("Signed in with Discord", &format!("Signed in{who}. {back}{dm}"), Some(&site)),
+                (_, "linked") => page("Discord linked", &format!("Discord{who} now also opens your Tradoor Terminal account. {back}{dm}"), Some(&site)),
+                (_, "elsewhere") => page("Already another account", &format!("This Discord already opens another Tradoor Terminal account. {back} Settings → Account asks which of the two to keep."), Some(&site)),
+                (_, "gone") => page("Not linked", "That browser is no longer signed in, so nothing was linked. Sign in there and try again.", Some(&site)),
+                _ if undelivered.is_none() => page("Discord connected", &format!("Connected{who}. The bot sent you a direct message, and your alerts will arrive there. You can close this tab."), Some(&site)),
+                _ => page("Almost there", &format!("Connected, but no message arrived yet.{dm}"), Some(&site)),
+            }
         }
-        Ok(Finished::Linked { undelivered: Some(why), site, .. }) => page("Almost there", &format!("Connected, but no message arrived yet. {}", escape(&why)), Some(&site)),
-        Ok(Finished::Stale) => page("Link expired", "This link was used already or is too old. Press Connect Discord in Settings again.", None),
+        Ok(Finished::Stale) => page("Link expired", "This link was used already or is too old. Start again from Settings.", None),
         Err(e) => {
             tracing::warn!(error = %e, "connecting a discord user");
             page("Not connected", "Discord did not finish the connection. Try again from Settings in a moment.", None)

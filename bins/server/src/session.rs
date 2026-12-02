@@ -1,4 +1,4 @@
-//! Sessions: how a browser signed in with Telegram shows it is the account's.
+//! Sessions: how a browser signed in (with Telegram or Discord) shows it is the account's.
 //!
 //! A browser that has not signed in is known by the id it made, sent in
 //! `x-tradoor-owner`, and knowing that id is what makes its things its own. An
@@ -43,7 +43,7 @@ pub struct Sessions {
 const SEEN_EVERY_MS: i64 = 3_600_000;
 
 /// What is kept of a token: its SHA-256, in hex. A leaked table opens nothing.
-fn hash(token: &str) -> String {
+pub fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -57,7 +57,8 @@ impl Sessions {
     /// Every account and live session, as the database has them.
     pub async fn load(pool: deadpool_postgres::Pool) -> anyhow::Result<Arc<Self>> {
         let client = pool.get().await?;
-        let accounts = client.query("SELECT owner FROM account", &[]).await?.iter().map(|r| r.get(0)).collect();
+        // An account joined into another keeps its id an account's: see `account_merged`.
+        let accounts = client.query("SELECT owner FROM account UNION SELECT owner FROM account_merged", &[]).await?.iter().map(|r| r.get(0)).collect();
         let live = client.query("SELECT token_hash, owner FROM account_session", &[]).await?.iter().map(|r| (r.get(0), r.get(1))).collect();
         drop(client);
         Ok(Arc::new(Self { pool, accounts: RwLock::new(accounts), live: RwLock::new(live), seen: Mutex::new(HashMap::new()) }))
@@ -96,17 +97,17 @@ impl Sessions {
         }
     }
 
-    /// A new session of the account, for the browser that signed in: its token,
-    /// which is handed over this once and kept nowhere.
-    pub async fn open(&self, owner: &str, telegram_user: i64, agent: Option<&str>) -> anyhow::Result<String> {
+    /// A new session of the account, for the browser that signed in with the
+    /// key `provider`: its token, which is handed over this once and kept nowhere.
+    pub async fn open(&self, owner: &str, provider: &str, telegram_user: Option<i64>, agent: Option<&str>) -> anyhow::Result<String> {
         let token = fresh_token();
         let key = hash(&token);
         let agent = agent.map(|a| a.chars().take(200).collect::<String>());
         let client = self.pool.get().await?;
         client
             .execute(
-                "INSERT INTO account_session (token_hash, owner, telegram_user, created_at, agent) VALUES ($1, $2, $3, $4, $5)",
-                &[&key, &owner, &telegram_user, &now_ms(), &agent],
+                "INSERT INTO account_session (token_hash, owner, telegram_user, created_at, agent, provider) VALUES ($1, $2, $3, $4, $5, $6)",
+                &[&key, &owner, &telegram_user, &now_ms(), &agent, &provider],
             )
             .await?;
         self.add_account(owner);
@@ -135,6 +136,30 @@ impl Sessions {
         Ok(n)
     }
 
+    /// Ends the account's sessions that one key opened: that key was unlinked.
+    pub async fn close_via(&self, owner: &str, provider: &str) -> anyhow::Result<u64> {
+        let gone: Vec<String> = self
+            .pool
+            .get()
+            .await?
+            .query("DELETE FROM account_session WHERE owner = $1 AND provider = $2 RETURNING token_hash", &[&owner, &provider])
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        if let Ok(mut live) = self.live.write() {
+            for key in &gone {
+                live.remove(key);
+            }
+        }
+        Ok(gone.len() as u64)
+    }
+
+    /// Whether this token's session is still live, by its hash.
+    pub fn live_hash(&self, key: &str) -> Option<String> {
+        self.live.read().ok()?.get(key).cloned()
+    }
+
     /// How many browsers are signed in to the account.
     pub fn count(&self, owner: &str) -> usize {
         self.live.read().map_or(0, |live| live.values().filter(|o| *o == owner).count())
@@ -157,11 +182,11 @@ fn who(sessions: &Sessions, headers: &HeaderMap) -> Who {
     if let Some(token) = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()) {
         return match sessions.owner_of(token) {
             Some(owner) => Who::Account(owner),
-            None => Who::SignedOut("this browser was signed out: sign in with Telegram again"),
+            None => Who::SignedOut("this browser was signed out: sign in again"),
         };
     }
     match headers.get(OWNER_HEADER).and_then(|v| v.to_str().ok()) {
-        Some(id) if sessions.is_account(id) => Who::SignedOut("this id belongs to an account: sign in with Telegram to use it"),
+        Some(id) if sessions.is_account(id) => Who::SignedOut("this id belongs to an account: sign in to use it"),
         _ => Who::AsSent,
     }
 }

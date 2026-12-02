@@ -441,6 +441,15 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .fp-used-row .sym { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-used-row .num { text-align: right; }
 .set-account { display: flex; align-items: center; gap: 12px; }
+.set-keys { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.set-keys > b { font-size: .75rem; font-weight: 600; color: var(--text); }
+.set-keys .key-row { padding-left: 0; gap: 9px; }
+.discord-btn { gap: 8px; background: #5865F2; border-color: #5865F2; color: #fff; }
+.discord-btn .notify-logo { fill: #fff; }
+.merge { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid color-mix(in oklab, var(--warn) 40%, var(--border)); }
+.merge-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.merge-side { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--surface-3); }
+.merge-side .btn { align-self: flex-start; margin-top: 4px; }
 .set-account .who { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
 .set-account .who b { font-size: .8125rem; font-weight: 600; color: var(--text); }
 .set-account .avatar { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 50%; background: color-mix(in oklab, var(--info) 18%, transparent); color: var(--info); font-size: .9375rem; font-weight: 700; }

@@ -209,8 +209,8 @@ async fn telegram_counts(state: &AppState, now: i64) -> (bool, Option<f64>, Valu
         let client = state.pool.get().await?;
         let row = client
             .query_one(
-                "SELECT (SELECT count(*) FROM account), (SELECT count(*) FROM account WHERE since >= $1),
-                        (SELECT count(*) FROM account WHERE seen_at >= $2), (SELECT count(DISTINCT chat_id) FROM telegram_chat),
+                "SELECT (SELECT count(DISTINCT owner) FROM account), (SELECT count(*) FROM (SELECT owner FROM account GROUP BY owner HAVING min(since) >= $1) n),
+                        (SELECT count(DISTINCT owner) FROM account WHERE seen_at >= $2), (SELECT count(DISTINCT chat_id) FROM telegram_chat),
                         (SELECT count(*) FROM alert WHERE active),
                         (SELECT coalesce(sum(sent), 0)::bigint FROM telegram_sent), (SELECT coalesce(sum(sent), 0)::bigint FROM telegram_sent WHERE day = $1)",
                 &[&day, &(now - DAY_MS)],
@@ -240,7 +240,7 @@ async fn notify_counts(state: &AppState, now: i64) -> (Value, Value) {
         let client = state.pool.get().await?;
         let d = client
             .query_one(
-                "SELECT count(DISTINCT user_id), count(DISTINCT owner), count(*) FILTER (WHERE NOT muted), count(*) FILTER (WHERE linked_at >= $1) FROM discord_user",
+                "SELECT count(DISTINCT user_id), count(DISTINCT owner), count(*) FILTER (WHERE NOT muted), count(*) FILTER (WHERE linked_at >= $1), (SELECT count(*) FROM account WHERE provider = 'discord') FROM discord_user",
                 &[&day],
             )
             .await?;
@@ -264,7 +264,7 @@ async fn notify_counts(state: &AppState, now: i64) -> (Value, Value) {
         let (ds, dt, df, _) = of("discord");
         let (ps, pt, pf, pe) = of("push");
         anyhow::Ok((
-            json!({ "bot": state.discord.is_some(), "accounts": n(&d, 0), "browsers": n(&d, 1), "on": n(&d, 2), "newToday": n(&d, 3), "sent": ds, "sentToday": dt, "failedToday": df }),
+            json!({ "bot": state.discord.is_some(), "signIns": n(&d, 4), "accounts": n(&d, 0), "browsers": n(&d, 1), "on": n(&d, 2), "newToday": n(&d, 3), "sent": ds, "sentToday": dt, "failedToday": df }),
             json!({
                 "running": state.push.is_some(), "devices": n(&p, 0), "browsers": n(&p, 1), "on": n(&p, 2), "newToday": n(&p, 3),
                 "apple": n(&p, 4), "android": n(&p, 5), "desktop": n(&p, 0) - n(&p, 4) - n(&p, 5),
