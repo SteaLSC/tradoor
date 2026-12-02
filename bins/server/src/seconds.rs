@@ -6,7 +6,7 @@
 //! minute, then open, high, low and close as ten-thousandths of the price, and
 //! the coins traded and bought, as varints. The minute still filling is written
 //! again at each flush, so the newest seconds are at most a flush behind. A
-//! week is kept.
+//! month is kept.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -25,7 +25,8 @@ use crate::api::{ApiError, ApiResult, AppState};
 const PRICE: f64 = 10_000.0;
 /// Volumes as thousandths of a coin, as the footprint keeps them.
 const SCALE: f64 = 1_000.0;
-pub const KEPT_MS: i64 = 7 * 24 * 3_600_000;
+/// A month, as the footprint minutes are kept: some ten MB a day across the ten markets on a quiet one.
+pub const KEPT_MS: i64 = 30 * 24 * 3_600_000;
 /// Seconds one request may ask for: an hour.
 const MAX_MS: i64 = 3_600_000;
 
@@ -128,7 +129,7 @@ pub fn unpack(minute: i64, bytes: &[u8]) -> Vec<(i64, Second)> {
     out
 }
 
-/// Written down, and what is older than a week trimmed now and then.
+/// Written down; what is older than a month is trimmed now and then (footprint::keep).
 pub async fn flush(client: &deadpool_postgres::Object, rows: &[(String, i64, Vec<u8>)]) -> anyhow::Result<()> {
     for (market, minute, bytes) in rows {
         client

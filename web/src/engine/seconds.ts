@@ -2,7 +2,7 @@
  * A chart's seconds, built from the market's trades as they stream. No exchange
  * keeps one-second bars for long — Binance spot alone serves them back, and its
  * markets read them like any other length (history.ts). The markets the server
- * records footprints of (BTC and ETH) it keeps a week of seconds for too
+ * records footprints of (BTC and ETH) it keeps a month of seconds for too
  * (bins/server/src/seconds.rs): those are read back first and the live ones
  * joined on. Anywhere else they start when a seconds chart first opens on the
  * market. Either way they are kept while any chart reads them and a quarter of
