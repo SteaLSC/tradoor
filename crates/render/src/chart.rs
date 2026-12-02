@@ -101,8 +101,8 @@ const HIT_TOLERANCE: f32 = 8.0;
 /// A weak magnet takes a bar's open, high, low or close within this many pixels.
 const MAGNET_PX: f32 = 14.0;
 /// How large a flow mark is drawn, by how hard its minute ran.
-const FLOW_MIN_RADIUS: f32 = 3.0;
-const FLOW_MAX_RADIUS: f32 = 9.0;
+const FLOW_MIN_RADIUS: f32 = 4.0;
+const FLOW_MAX_RADIUS: f32 = 10.0;
 /// How near an alert's line the pointer must be to take it. A hairline is hard
 /// to hit, so the grab reaches further than the line is drawn.
 const ALERT_HIT_PX: f32 = 7.0;
@@ -1486,12 +1486,22 @@ impl Chart {
         (x.is_finite() && y.is_finite()).then_some((x, y))
     }
 
-    /// How big a mark is drawn: the bigger the flow, the bigger the dot, within
-    /// reason — a minute ten times the threshold is not ten times the circle.
+    /// How big a mark is drawn: by how many times the smallest it ran — about
+    /// the reader's size, since every mark crossed it — two pixels more each
+    /// time it doubles. Measured against the biggest instead, one wild minute
+    /// left every other mark a speck.
     fn flow_radius(&self, mark: &FlowMark) -> f32 {
-        let biggest = self.flow.iter().map(|m| m.usd.abs()).fold(1.0, f64::max);
-        let share = (mark.usd.abs() / biggest).within(0.0, 1.0) as f32;
-        FLOW_MIN_RADIUS + (FLOW_MAX_RADIUS - FLOW_MIN_RADIUS) * share.sqrt()
+        let least = self.flow.iter().map(|m| m.usd.abs()).filter(|u| *u > 0.0).fold(f64::INFINITY, f64::min);
+        // Doublings counted by halving, the last in part: no logarithm to carry in the wasm.
+        let (mut ratio, mut doublings) = (mark.usd.abs() / least, 0.0f32);
+        while ratio >= 2.0 && doublings < 3.0 {
+            ratio /= 2.0;
+            doublings += 1.0;
+        }
+        if ratio.is_finite() && doublings < 3.0 {
+            doublings += (ratio as f32 - 1.0).max(0.0);
+        }
+        (FLOW_MIN_RADIUS + 2.0 * doublings).min(FLOW_MAX_RADIUS)
     }
 
     /// The alert line within a few pixels of (x, y) on the price pane.
@@ -2773,9 +2783,12 @@ impl Chart {
                 }
                 let base = own.color.unwrap_or(if mark.usd > 0.0 { t.bull } else { t.bear });
                 let on = hovered == Some(i);
-                f.circle(x, y, self.flow_radius(mark), base.faded(if on { 220 } else { 90 }));
+                let r = self.flow_radius(mark);
+                // A clear body and a crisp edge: a faint disc alone sank into the candles under it.
+                f.circle(x, y, r, base.faded(if on { 200 } else { 115 }));
+                f.ring(x, y, r - 0.5, 1.0, base.faded(235));
                 if on {
-                    f.ring(x, y, self.flow_radius(mark) + 2.0, 1.0, base);
+                    f.ring(x, y, r + 2.5, 1.0, base);
                 }
             }
         }
@@ -6748,24 +6761,30 @@ mod tests {
             let frame = c.render(1_800_000_000_000).clone();
             move |color: Color| frame.colors.chunks(4).filter(|p| *p == [color.r, color.g, color.b, color.a]).count()
         };
-        assert_eq!(painted_now(&mut c)(t.bull.with_alpha(90)), 0, "nothing is marked until the study is added");
+        assert_eq!(painted_now(&mut c)(t.bull.with_alpha(115)), 0, "nothing is marked until the study is added");
         assert_eq!(c.flow_at(0.0, 0.0), None, "and nothing is found under the pointer either");
 
         c.set_studies("flow");
         let painted = painted_now(&mut c);
-        assert!(painted(t.bull.with_alpha(90)) > 0, "the buyers' minute is green");
-        assert!(painted(t.bear.with_alpha(90)) > 0, "the sellers' minute is red");
+        assert!(painted(t.bull.with_alpha(115)) > 0, "the buyers' minute is green");
+        assert!(painted(t.bear.with_alpha(115)) > 0, "the sellers' minute is red");
+        assert!(painted(t.bull.with_alpha(235)) > 0, "with an edge that reads against the candles");
 
         // The bigger flow draws the bigger dot, and the pointer finds it.
         let pane = c.panes[0];
         let (x, y) = c.flow_xy(&green, &pane).unwrap();
         assert!(c.flow_radius(&green) > c.flow_radius(&red));
+        assert_eq!(c.flow_radius(&red), FLOW_MIN_RADIUS, "the smallest is drawn smallest");
+        assert_eq!(c.flow_radius(&green), 8.5, "five times it: two doublings and a quarter of the third");
+        c.set_flow(vec![green, red, FlowMark { usd: 40_000_000.0, ..green }]);
+        assert_eq!(c.flow_radius(&FlowMark { usd: 40_000_000.0, ..green }), FLOW_MAX_RADIUS, "past three doublings it grows no more");
+        c.set_flow(vec![green, red]);
         assert_eq!(c.flow_at(x + 1.0, y + 1.0).map(|(i, _, _)| i), Some(0));
         assert_eq!(c.flow_at(x, y + 40.0), None, "nowhere near it");
         c.pointer_move(x, y);
         assert_eq!(c.legend().flow.map(|(i, _, _)| i), Some(0), "the page is told which one is hovered");
-        assert!(painted(t.bull.with_alpha(220)) == 0, "and it brightens only once drawn again");
-        assert!(c.render(1_800_000_000_000).colors.chunks(4).any(|p| *p == [t.bull.r, t.bull.g, t.bull.b, 220]));
+        assert!(painted(t.bull.with_alpha(200)) == 0, "and it brightens only once drawn again");
+        assert!(c.render(1_800_000_000_000).colors.chunks(4).any(|p| *p == [t.bull.r, t.bull.g, t.bull.b, 200]));
     }
 
     #[test]

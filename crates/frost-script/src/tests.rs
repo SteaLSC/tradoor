@@ -77,6 +77,7 @@ fn source(name: &str) -> &'static str {
         "volumedelta" => include_str!("../sources/volumedelta.frost"),
         "cvdaggregated" => include_str!("../sources/cvdaggregated.frost"),
         "obv" => include_str!("../sources/obv.frost"),
+        "flowmarks" => include_str!("../sources/flowmarks.frost"),
         _ => panic!("no source {name}"),
     }
 }
@@ -702,4 +703,25 @@ fn candles_and_ohlc_bars_draw_four_values_a_bar_in_the_colours_given() {
     fails("candles(open, high, low, close)\nohlc(open, high, low, close)", 2, "once a script");
     fails("candles(open, high, low)", 1, "candles(open, high, low, close");
     fails("if close > open {\n  candles(open, high, low, close)\n}", 2, "outside if");
+}
+
+#[test]
+fn flow_marks_mark_the_bars_whose_dollars_ran_past_the_size_larger_as_they_double() {
+    // Each bar's buyers a share of its volume: delta = volume × (2 × share − 1).
+    let c: Vec<Candle> = candles().into_iter().enumerate().map(|(i, c)| Candle { taker_buy: Some(c.volume * [0.5, 0.9, 0.1, 0.99][i % 4]), ..c }).collect();
+    let usd: Vec<f64> = c.iter().map(|c| (2.0 * c.taker_buy.unwrap() - c.volume) * c.close).collect();
+    let size = usd.iter().map(|u| u.abs()).filter(|u| *u > 0.0).fold(f64::INFINITY, f64::min) * 1.5;
+    // Size, grow off: as the minute it would be, whatever the bar.
+    let out = run_with_buyers(source("flowmarks"), &[size, 0.0], &c);
+    let shown = |title: &str| line(&out, title).iter().filter(|v| v.is_finite()).count();
+    let count = |lo: f64, hi: f64, up: bool| usd.iter().filter(|u| (**u > 0.0) == up && u.abs() / size >= lo && u.abs() / size < hi).count();
+    assert_eq!(shown("Bought"), count(1.0, 2.0, true));
+    assert_eq!(shown("Sold 2x") + shown("Sold 4x") + shown("Sold 8x"), count(2.0, f64::INFINITY, false));
+    assert!(shown("Bought") + shown("Bought 2x") + shown("Bought 4x") + shown("Bought 8x") > 0 && shown("Sold") + shown("Sold 2x") + shown("Sold 4x") + shown("Sold 8x") > 0);
+    assert!(line(&out, "Bought").iter().zip(&usd).all(|(v, u)| v.is_nan() || *u > 0.0), "a bought mark only where buyers took more");
+    // A bar that ran neither way is never marked.
+    assert!((0..c.len()).filter(|i| i % 4 == 0).all(|i| out.plots.iter().all(|p| p.values[i].is_nan())));
+    // Sold off: no red at all.
+    let quiet = run_with_buyers(source("flowmarks"), &[size, 0.0, 1.0, 0.0], &c);
+    assert!(["Sold", "Sold 2x", "Sold 4x", "Sold 8x"].iter().all(|t| line(&quiet, t).iter().all(|v| v.is_nan())));
 }

@@ -384,7 +384,8 @@ impl Frame {
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, color: Color) {
-        let segments = ((r * 2.5) as usize).clamp(8, 32);
+        // Eight sides read as an octagon past a few pixels across.
+        let segments = ((r * 4.0) as usize).clamp(8, 40);
         let turn = rotation(segments);
         let mut at = (1.0, 0.0);
         for _ in 0..segments {
@@ -396,7 +397,7 @@ impl Frame {
 
     /// A circle's outline, for marking the one under the pointer.
     pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, color: Color) {
-        let segments = ((r * 2.5) as usize).clamp(8, 32);
+        let segments = ((r * 4.0) as usize).clamp(8, 40);
         let turn = rotation(segments);
         let (inner, outer) = ((r - width / 2.0).max(0.1), r + width / 2.0);
         let mut at = (1.0f32, 0.0f32);
