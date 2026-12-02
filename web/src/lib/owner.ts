@@ -60,19 +60,33 @@ export function holdSession(token: string): void {
   location.reload();
 }
 
+/** A Discord sign-in this browser started, kept until it is collected: `state:time`. */
+const DISCORD_KEY = 'discordPending';
+
+/** Remember a Discord sign-in on its way, for whichever load comes back from it. */
+export function awaitDiscord(state: string): void {
+  writePref(DISCORD_KEY, `${state}:${Date.now()}`);
+}
+
 /**
- * Discord's page took the tab a sign-in began in, so no tab was left waiting
- * for it: its link home carries the sign-in (`?discord=`), collected here once.
+ * A Discord sign-in this browser started and no tab collected — Discord's page
+ * took the tab it began in, and the reader came back by the Back button, the
+ * page's own link (`?discord=`) or a new tab: collected here, once, within the
+ * fifteen minutes the server keeps it.
  */
 export async function collectDiscord(): Promise<void> {
-  const state = new URLSearchParams(location.search).get('discord');
+  const fromLink = new URLSearchParams(location.search).get('discord');
+  if (fromLink) history.replaceState(null, '', location.pathname + location.hash);
+  const [kept, at] = (readPref(DISCORD_KEY) ?? '').split(':');
+  const state = fromLink ?? (Date.now() - Number(at) < 15 * 60_000 ? kept : '');
   if (!state || !/^[a-z0-9]{8,64}$/.test(state)) return;
-  history.replaceState(null, '', location.pathname + location.hash);
   try {
     const got = await (await fetch(`/api/discord/collect/${state}`, { headers: authHeaders() })).json();
+    if (got.state === 'waiting') return;
+    writePref(DISCORD_KEY, '');
     if (got.state === 'done' && typeof got.session === 'string') holdSession(got.session);
   } catch {
-    // Nothing kept: the sign-in can be started again from Settings.
+    // Kept: the next load tries again.
   }
 }
 

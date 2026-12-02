@@ -504,8 +504,11 @@ async fn pressed(telegram: &Telegram, press: &Pressed) {
     };
     let (toast, text) = if yes {
         match account::confirm(&telegram.pool, code, press.user, press.chat_id, press.name.as_deref()).await {
+            // The id becomes an account's when the browser collects its session
+            // (`Sessions::open`), not before: until then it is still that browser's
+            // own, and a request it sends in between must not be refused.
             Ok(Some(account::Confirmed::SignedIn(owner))) => {
-                telegram.sessions.add_account(&owner);
+                tracing::debug!(owner = crate::api::short_owner(&owner), "sign-in confirmed, waiting for the browser");
                 ("Signed in", "Signed in. Your drawings, layout and alerts are opening in that browser now, and your alerts come to this chat. Send /signout here to sign every browser out.")
             }
             Ok(Some(account::Confirmed::Linked)) => ("Linked", "Linked. This Telegram now also opens that Tradoor Terminal account, and its alerts come to this chat."),

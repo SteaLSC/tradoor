@@ -178,6 +178,13 @@ enum Who {
     SignedOut(&'static str),
 }
 
+/// Collecting a sign-in: the browser still sends the id it asked with, which
+/// the sign-in may just have made an account's. The one-use code in the path,
+/// matched against that id, is what lets it through — the id alone opens nothing.
+fn collecting(path: &str) -> bool {
+    path.contains("/account/signin/") || path.contains("/discord/collect/")
+}
+
 fn who(sessions: &Sessions, headers: &HeaderMap) -> Who {
     if let Some(token) = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()) {
         return match sessions.owner_of(token) {
@@ -193,7 +200,11 @@ fn who(sessions: &Sessions, headers: &HeaderMap) -> Who {
 
 /// Every API request passes here (see the module's note).
 pub async fn middleware(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
-    match who(&state.sessions, req.headers()) {
+    let who = match who(&state.sessions, req.headers()) {
+        Who::SignedOut(_) if req.method() == axum::http::Method::GET && req.headers().get(SESSION_HEADER).is_none() && collecting(req.uri().path()) => Who::AsSent,
+        who => who,
+    };
+    match who {
         Who::Account(owner) => match HeaderValue::from_str(&owner) {
             Ok(v) => {
                 state.sessions.saw(&owner);
@@ -249,6 +260,14 @@ mod tests {
         assert!(matches!(who(&s, &headers(&[(SESSION_HEADER, "token-gone")])), Who::SignedOut(_)), "an ended session is refused");
         assert_eq!(who(&s, &headers(&[(OWNER_HEADER, "a-browser-of-its-own")])), Who::AsSent, "a browser that never signed in is its own id");
         assert_eq!(who(&s, &HeaderMap::new()), Who::AsSent);
+    }
+
+    #[test]
+    fn only_a_sign_in_being_collected_passes_with_an_accounts_id() {
+        assert!(collecting("/api/account/signin/abc123"));
+        assert!(collecting("/discord/collect/abc123"));
+        assert!(!collecting("/api/account"));
+        assert!(!collecting("/api/drawings"));
     }
 
     #[test]

@@ -226,7 +226,7 @@ impl Discord {
                                 &[&subject, &asker, &name, &now_ms()],
                             )
                             .await?;
-                        sessions.add_account(&asker);
+                        // Locked as an account's when the browser collects its session, not before.
                         asker.clone()
                     }
                 };
@@ -541,7 +541,7 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
             let home = format!("{site}/");
             let site = if mode == "signin" { format!("{site}/?discord={link}") } else { home };
             let who = name.map(|n| format!(" as {}", escape(&n))).unwrap_or_default();
-            let back = "Go back to the Tradoor Terminal tab you came from; you can close this one.";
+            let back = "Back in Tradoor Terminal it opens by itself.";
             let dm = match &undelivered {
                 Some(why) => format!(" No message reached you yet: {}", escape(why)),
                 None => String::new(),

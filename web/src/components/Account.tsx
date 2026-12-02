@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { api, errorText, json, type AccountStatus, type Holdings, type Linked } from '../lib/api';
 import { Icon } from '../lib/icons';
-import { holdSession, startOver } from '../lib/owner';
+import { awaitDiscord, holdSession, startOver } from '../lib/owner';
 import { noteUsername, username } from '../lib/username';
 import { UsernameClaim } from './Username';
 import { deviceZone, formatDateTime, LOCAL_ZONE, offsetMinutes, timeZone } from '../lib/timezone';
@@ -127,6 +127,7 @@ export function AccountCard(props: { onSignedIn?: () => void }) {
         tab.location.href = url;
       } else location.href = url;
       setDiscordWait(state);
+      if (mode === 'signin') awaitDiscord(state);
     } catch (e) {
       tab?.close();
       setError(errorText(e));
