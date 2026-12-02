@@ -13,7 +13,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tradoor_store::DataDir;
 
-use crate::{account, alerts, catalog::Catalog, discord, drawings, econ, favourites, flow, footprint, footprint_history, heatmap, seconds, indices, journal, limits, liquidations, open_interest, relay, notify, session, signals, telegram, training, workspaces};
+use crate::{account, alerts, catalog::Catalog, discord, drawings, econ, favourites, flow, footprint, footprint_history, heatmap, seconds, indices, journal, limits, liquidations, open_interest, relay, notify, push, session, signals, telegram, training, workspaces};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -39,6 +39,8 @@ pub struct AppState {
     pub telegram: Option<Arc<telegram::Telegram>>,
     /// Absent unless all four Discord keys were given.
     pub discord: Option<Arc<discord::Discord>>,
+    /// Absent only when its key could not be read or made.
+    pub push: Option<Arc<push::Push>>,
     /// Every place an alert goes; absent when neither bot is set up.
     pub notify: Option<Arc<notify::Notifier>>,
     /// The exchanges' market data, for browsers on networks that block them.
@@ -189,6 +191,9 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/discord/test", axum::routing::post(discord::test))
         .route("/discord/callback", get(discord::callback))
         .route("/discord/{user_id}", delete(discord::unlink).patch(discord::set_muted))
+        .route("/push", get(push::status).post(push::subscribe).patch(push::set_clock))
+        .route("/push/test", axum::routing::post(push::test))
+        .route("/push/{id}", delete(push::unlink).patch(push::set_muted))
         .route("/liquidations/{ticker}", get(liquidations::stats))
         .route("/liquidations/{ticker}/live", get(liquidations::live))
         .route("/open-interest", get(open_interest::candles))

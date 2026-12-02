@@ -36,6 +36,7 @@ mod notify;
 mod liquidations;
 mod open_interest;
 mod presence;
+mod push;
 mod scripts;
 mod username;
 mod relay;
@@ -223,7 +224,15 @@ async fn main() -> anyhow::Result<()> {
                 let [token, client_id, secret, guild] = discord_keys;
                 Some(discord::Discord::start(pool.clone(), token, client_id, secret, guild, &doh)?)
             };
-            let notify = notify::Notifier::new(telegram.clone(), discord.clone());
+            // Web push needs no keys of anyone's: a server that cannot start it still serves.
+            let push = match push::Push::start(pool.clone(), &doh, Some(cli.site_url.trim()).filter(|s| !s.is_empty())).await {
+                Ok(push) => Some(push),
+                Err(e) => {
+                    tracing::warn!(error = %e, "web push not started");
+                    None
+                }
+            };
+            let notify = notify::Notifier::new(telegram.clone(), discord.clone(), push.clone());
             let catalog = Arc::new(catalog::Catalog::new(cli.binance_spot_rest.clone(), &doh)?);
             let indices = indices::Indices::start(pool.clone(), &doh, &cli.data_dir)?;
             catalog.list_indices(indices.clone());
@@ -247,6 +256,7 @@ async fn main() -> anyhow::Result<()> {
                 flow,
                 telegram,
                 discord,
+                push,
                 notify,
                 liquidations: (!tickers.is_empty()).then(|| liquidations::Collector::start(work.clone(), tickers, doh.clone())),
                 pool,

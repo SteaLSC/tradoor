@@ -174,6 +174,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
     let peak = presence.peak.lock().map(|p| if p.0 == now.div_euclid(DAY_MS) { (p.1.max(counts.online), p.2) } else { (counts.online, now) }).unwrap_or((counts.online, now));
     let (db_ok, db_ms, telegram) = telegram_counts(&state, now).await;
     let scripts = crate::scripts::counts(&state, now).await;
+    let (discord, push) = notify_counts(&state, now).await;
     let pool = |p: &deadpool_postgres::Pool| {
         let s = p.status();
         json!({ "max": s.max_size, "open": s.size, "inUse": s.size.saturating_sub(s.available), "waiting": s.waiting })
@@ -182,6 +183,8 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
         "now": now,
         "users": { "online": counts.online, "signedIn": signed_in, "last15m": counts.recent, "today": counts.today, "peakToday": peak.0, "peakAt": peak.1 },
         "telegram": telegram,
+        "discord": discord,
+        "push": push,
         "scripts": scripts,
         "server": {
             "version": env!("CARGO_PKG_VERSION"),
@@ -225,6 +228,55 @@ async fn telegram_counts(state: &AppState, now: i64) -> (bool, Option<f64>, Valu
         Err(e) => {
             tracing::warn!(error = %e, "admin status: the database");
             (false, None, json!({ "bot": state.telegram.is_some() }))
+        }
+    }
+}
+
+/// Discord accounts and push devices: how many, how many left on, and the
+/// messages sent and refused. Counts only: no name or address leaves here.
+async fn notify_counts(state: &AppState, now: i64) -> (Value, Value) {
+    let day = now - now.rem_euclid(DAY_MS);
+    let read = async {
+        let client = state.pool.get().await?;
+        let d = client
+            .query_one(
+                "SELECT count(DISTINCT user_id), count(DISTINCT owner), count(*) FILTER (WHERE NOT muted), count(*) FILTER (WHERE linked_at >= $1) FROM discord_user",
+                &[&day],
+            )
+            .await?;
+        let p = client
+            .query_one(
+                "SELECT count(*), count(DISTINCT owner), count(*) FILTER (WHERE NOT muted), count(*) FILTER (WHERE linked_at >= $1),
+                        count(*) FILTER (WHERE label ILIKE 'iPhone%' OR label ILIKE 'iPad%'), count(*) FILTER (WHERE label ILIKE 'Android%')
+                 FROM push_device",
+                &[&day],
+            )
+            .await?;
+        let sent = client
+            .query("SELECT channel, coalesce(sum(sent), 0)::bigint, coalesce(sum(sent) FILTER (WHERE day = $1), 0)::bigint, coalesce(sum(failed) FILTER (WHERE day = $1), 0)::bigint, coalesce(sum(expired) FILTER (WHERE day = $1), 0)::bigint FROM notify_sent GROUP BY channel", &[&day])
+            .await?;
+        let of = |channel: &str| {
+            let row = sent.iter().find(|r| r.get::<_, String>(0) == channel);
+            let n = |i: usize| row.map_or(0, |r| r.get::<_, i64>(i));
+            (n(1), n(2), n(3), n(4))
+        };
+        let n = |r: &tokio_postgres::Row, i: usize| r.get::<_, i64>(i);
+        let (ds, dt, df, _) = of("discord");
+        let (ps, pt, pf, pe) = of("push");
+        anyhow::Ok((
+            json!({ "bot": state.discord.is_some(), "accounts": n(&d, 0), "browsers": n(&d, 1), "on": n(&d, 2), "newToday": n(&d, 3), "sent": ds, "sentToday": dt, "failedToday": df }),
+            json!({
+                "running": state.push.is_some(), "devices": n(&p, 0), "browsers": n(&p, 1), "on": n(&p, 2), "newToday": n(&p, 3),
+                "apple": n(&p, 4), "android": n(&p, 5), "desktop": n(&p, 0) - n(&p, 4) - n(&p, 5),
+                "sent": ps, "sentToday": pt, "failedToday": pf, "expiredToday": pe,
+            }),
+        ))
+    };
+    match read.await {
+        Ok(counts) => counts,
+        Err(e) => {
+            tracing::warn!(error = %e, "admin status: notification counts");
+            (json!({ "bot": state.discord.is_some() }), json!({ "running": state.push.is_some() }))
         }
     }
 }

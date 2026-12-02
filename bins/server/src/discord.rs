@@ -28,6 +28,7 @@ use tradoor_store::now_ms;
 
 use crate::api::{owner, ApiError, ApiResult, AppState};
 use crate::dns::Doh;
+use crate::notify::Outcome;
 use crate::telegram::{clock, fresh_code, stamp};
 
 const API: &str = "https://discord.com/api/v10";
@@ -249,14 +250,19 @@ async fn answer(res: reqwest::Result<reqwest::Response>, secret: &str) -> Result
 /// One message at a time, spaced out, and waiting when Discord says to.
 async fn send_queued(discord: Arc<Discord>, mut rx: mpsc::Receiver<(i64, String)>) {
     while let Some((channel, text)) = rx.recv().await {
-        match discord.send_now(channel, &text).await {
-            Ok(_) => {}
+        let outcome = match discord.send_now(channel, &text).await {
+            Ok(_) => Outcome::Sent,
             Err(e) if e.status == 429 => {
                 tracing::warn!(channel, "discord asks to slow down");
                 sleep(Duration::from_secs(2)).await;
+                Outcome::Failed
             }
-            Err(e) => tracing::warn!(channel, error = %e, "sending a discord message"),
-        }
+            Err(e) => {
+                tracing::warn!(channel, error = %e, "sending a discord message");
+                Outcome::Failed
+            }
+        };
+        crate::notify::count(&discord.pool, "discord", outcome).await;
         sleep(SEND_GAP).await;
     }
 }

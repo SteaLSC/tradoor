@@ -1,6 +1,6 @@
 import { setSettingsSection, settingsSection, setSmoothZoom, smoothZoom } from '../app/ui';
 import { createSignal, For, type JSX, lazy, onCleanup, Show } from 'solid-js';
-import { api, type DiscordStatus, errorText, type TelegramStatus } from '../lib/api';
+import { api, type DiscordStatus, errorText, json, type PushStatus, type TelegramStatus } from '../lib/api';
 import { OWNER_PATTERN, ownerId, session, switchOwner } from '../lib/owner';
 import { ALL_EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { Icon, type IconName } from '../lib/icons';
@@ -327,7 +327,7 @@ function TelegramSection() {
   return (
     <>
       <h2>{tl('Notifications')}</h2>
-      <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach your phone whether or not a tab is open. Connect Telegram, Discord or both, and turn each one on or off.')}</p>
+      <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach your phone whether or not a tab is open. Use Telegram, Discord, this device\'s own notifications, or all of them, and turn each one on or off.')}</p>
       <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
         {(s) => (
           <Show
@@ -413,7 +413,193 @@ function TelegramSection() {
       <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
       <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
       <DiscordCard />
+      <PushCard />
     </>
+  );
+}
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const onApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const installed = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+
+/** What a device is called in the list: its system first, as the status page counts them. */
+function deviceLabel(): string {
+  const ua = navigator.userAgent;
+  const os = /iPhone|iPod/.test(ua) ? 'iPhone' : onApple() ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux|CrOS/.test(ua) ? 'Linux' : 'Device';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return browser ? `${os} · ${browser}` : os;
+}
+
+function keyBytes(b64url: string): Uint8Array<ArrayBuffer> {
+  const raw = atob(b64url.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (b64url.length % 4)) % 4));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+/** The id the server gives a device: the first 8 bytes of its address's SHA-256. */
+async function deviceId(endpoint: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint)));
+  return [...hash.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** This browser's push subscription, if it has one. */
+async function currentSubscription(): Promise<PushSubscription | null> {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration('/');
+  return (await reg?.pushManager.getSubscription()) ?? null;
+}
+
+/**
+ * Alerts as this browser's own notifications (web push): no app or account
+ * anywhere else. On an iPhone they come through Apple, which networks that block
+ * Telegram and Discord still reach, once the site is on the Home Screen.
+ */
+function PushCard() {
+  const [status, setStatus] = createSignal<PushStatus | null>(null);
+  const [here, setHere] = createSignal<string | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
+  const [note, setNote] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+
+  const load = async () => {
+    try {
+      const next = await json<PushStatus>('/api/push');
+      setStatus(next);
+      const sub = await currentSubscription();
+      setHere(sub ? await deviceId(sub.endpoint) : null);
+      const now = clock();
+      if (next.devices.some((d) => d.offsetMinutes !== now.offsetMinutes || d.zone !== now.zone)) {
+        await json('/api/push', { method: 'PATCH', body: now });
+        setStatus(await json<PushStatus>('/api/push'));
+      }
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  void load();
+
+  const thisOn = () => !!here() && !!status()?.devices.some((d) => d.id === here());
+
+  const enable = async () => {
+    setError(null);
+    setNote(null);
+    setBusy(true);
+    try {
+      // Asked first, while the tap still counts: Safari asks only from one.
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setError(permission === 'denied' ? 'Notifications are blocked for this site. Allow them in the browser\'s site settings, then try again.' : 'Notifications were not allowed.');
+        return;
+      }
+      const key = status()?.publicKey;
+      if (!key) throw new Error('the server has no push key');
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      // One made for another server's key cannot be used: start again.
+      const theirs = sub?.options.applicationServerKey;
+      if (sub && (!theirs || btoa(String.fromCharCode(...new Uint8Array(theirs))) !== btoa(String.fromCharCode(...keyBytes(key))))) {
+        await sub.unsubscribe();
+        sub = null;
+      }
+      sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      const j = sub.toJSON();
+      await json('/api/push', { method: 'POST', body: { endpoint: j.endpoint, keys: j.keys, label: deviceLabel(), ...clock() } });
+      setNote('On for this device. A first notification is on its way.');
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    setError(null);
+    try {
+      await json(`/api/push/${id}`, { method: 'DELETE' });
+      if (id === here()) await (await currentSubscription())?.unsubscribe();
+      setNote('Removed.');
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const act = async (what: () => Promise<unknown>, done: string) => {
+    setError(null);
+    try {
+      await what();
+      setNote(done);
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>}>
+      {(s) => (
+        <div class="set-card notify-card">
+          <div class="notify-head">
+            <span class="notify-logo notify-bell">
+              <Icon name="alarm" size={14} />
+            </span>
+            <span class="name">{tl('Browser notifications')}</span>
+            <span class="dim">{!s().enabled ? tl('Not running on this server') : s().devices.length > 0 ? tlf('{0} devices', s().devices.length) : tl('Not on yet')}</span>
+          </div>
+          <Show when={s().enabled}>
+            <Show when={!pushSupported()}>
+              <div class="dim">
+                {onApple() && !installed()
+                  ? tl('On iPhone and iPad: tap Share, then Add to Home Screen, open Tradoor from that icon, and turn notifications on here.')
+                  : tl('This browser cannot show notifications from a site.')}
+              </div>
+            </Show>
+            <Show when={pushSupported() && s().devices.length === 0}>
+              <div class="dim">{tl('Alerts appear as this device\'s own notifications, even with the tab closed. No other app or account needed.')}</div>
+            </Show>
+            <For each={s().devices}>
+              {(device) => (
+                <div class="notify-row" classList={{ off: device.muted }}>
+                  <span class="who">
+                    {device.label ?? tl('Device')}
+                    <Show when={device.id === here()}>
+                      <span class="dim"> · {tl('this device')}</span>
+                    </Show>
+                  </span>
+                  <span class="since num dim">{tl('since')} {formatDateTime(device.linkedAt).slice(0, 10)}</span>
+                  <button
+                    class="switch"
+                    classList={{ on: !device.muted }}
+                    role="switch"
+                    aria-checked={!device.muted}
+                    data-tip={device.muted ? 'Off: still set up, sent nothing. Click to turn on' : 'On. Click to stop sending here without removing it'}
+                    onClick={() => void act(() => json(`/api/push/${device.id}`, { method: 'PATCH', body: { muted: !device.muted } }), device.muted ? 'Turned on.' : 'Turned off.')}
+                  />
+                  <button class="btn" onClick={() => void remove(device.id)}>
+                    {tl('Remove')}
+                  </button>
+                </div>
+              )}
+            </For>
+            <div class="set-actions">
+              <Show when={pushSupported() && !thisOn()}>
+                <button class="btn" disabled={busy()} onClick={() => void enable()}>
+                  {busy() ? tl('Turning on…') : tl('Turn on for this device')}
+                </button>
+              </Show>
+              <Show when={s().devices.length > 0}>
+                <button class="btn" onClick={() => void act(() => json('/api/push/test', { method: 'POST' }), 'Test notification sent.')}>
+                  {tl('Send a test')}
+                </button>
+              </Show>
+            </div>
+          </Show>
+          <Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>
+          <Show when={note() && !error()}>{(n) => <div class="dim">{n()}</div>}</Show>
+        </div>
+      )}
+    </Show>
   );
 }
 

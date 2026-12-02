@@ -537,6 +537,24 @@ export interface DiscordUser {
   muted: boolean;
 }
 
+/** A browser that gets alerts as its own notifications (web push). */
+export interface PushDevice {
+  /** A hash of the device's push address: the address stays on the server. */
+  id: string;
+  label: string | null;
+  linkedAt: number;
+  offsetMinutes: number;
+  zone: string | null;
+  muted: boolean;
+}
+
+export interface PushStatus {
+  enabled: boolean;
+  /** The server's key, as `pushManager.subscribe` takes it. */
+  publicKey?: string;
+  devices: PushDevice[];
+}
+
 export interface DiscordStatus {
   /** Whether the server was given the Discord bot's keys at all. */
   enabled: boolean;
