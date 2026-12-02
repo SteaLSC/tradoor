@@ -253,6 +253,20 @@ function AccountSection() {
   );
 }
 
+/** Telegram's and Discord's own marks, in their colours, for the cards that connect them. */
+const BRANDS = {
+  telegram: { color: '#26A5E4', path: 'M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z' },
+  discord: { color: '#5865F2', path: 'M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z' },
+};
+
+function Brand(props: { kind: keyof typeof BRANDS }) {
+  return (
+    <svg class="notify-logo" width="18" height="18" viewBox="0 0 24 24" fill={BRANDS[props.kind].color} aria-hidden="true">
+      <path d={BRANDS[props.kind].path} />
+    </svg>
+  );
+}
+
 /**
  * Alerts on Telegram. A bot cannot open a conversation, so the reader does:
  * the link carries a one-use code that tells the server which browser the chat
@@ -316,15 +330,29 @@ function TelegramSection() {
       <p class="lead">{tl('Price alerts and the signals you turn on fire on the server, so they reach your phone whether or not a tab is open. Connect Telegram, Discord or both, and turn each one on or off.')}</p>
       <Show when={status()} fallback={<div class="dim">{error() ?? tl('Reading…')}</div>}>
         {(s) => (
-          <Show when={s().enabled} fallback={<div class="set-card dim">{tl('This server has no Telegram bot set up. Give it one with TRADOOR_TELEGRAM_TOKEN.')}</div>}>
-            <div class="set-card">
-              <h3>{tl('Telegram')}</h3>
-              <For each={s().chats} fallback={<div class="dim">{tl('No chat yet. Signing in with Telegram links yours, or connect one here.')}</div>}>
+          <Show
+            when={s().enabled}
+            fallback={
+              <div class="set-card notify-card">
+                <div class="notify-head">
+                  <Brand kind="telegram" />
+                  <span class="name">Telegram</span>
+                  <span class="dim">{tl('Not set up on this server')}</span>
+                </div>
+              </div>
+            }
+          >
+            <div class="set-card notify-card">
+              <div class="notify-head">
+                <Brand kind="telegram" />
+                <span class="name">Telegram</span>
+                <span class="dim">{s().chats.length > 0 ? tlf('{0} connected', s().chats.length) : tl('Not connected')}</span>
+              </div>
+              <For each={s().chats}>
                 {(chat) => (
-                  <div class="set-row">
-                    <Icon name="send" size={13} />
-                    <span class="grow">{chat.name ?? tlf('Chat {0}', chat.chatId)}</span>
-                    <span class="num dim">{tl('linked')} {formatDateTime(chat.linkedAt).slice(0, 16)}</span>
+                  <div class="notify-row" classList={{ off: chat.muted }}>
+                    <span class="who">{chat.name ?? tlf('Chat {0}', chat.chatId)}</span>
+                    <span class="num dim">{tl('since')} {formatDateTime(chat.linkedAt).slice(0, 10)}</span>
                     <label class="check" data-tip="Off keeps the chat linked but sends it nothing">
                       <input type="checkbox" checked={!chat.muted} onChange={(e) => void act(() => api.telegramMute(chat.chatId, !e.currentTarget.checked), e.currentTarget.checked ? 'Turned on.' : 'Turned off.')} />
                       {tl('On')}
@@ -447,15 +475,21 @@ function DiscordCard() {
   return (
     <Show when={status()} fallback={<Show when={error()}>{(e) => <div class="warn">▲ {e()}</div>}</Show>}>
       {(s) => (
-        <div class="set-card">
-          <h3>{tl('Discord')}</h3>
-          <Show when={s().enabled} fallback={<div class="dim">{tl('This server has no Discord bot set up.')}</div>}>
-            <For each={s().users} fallback={<div class="dim">{tl('Not connected. Connecting adds you to the Tradoor Terminal server, so the bot can send you direct messages.')}</div>}>
+        <div class="set-card notify-card">
+          <div class="notify-head">
+            <Brand kind="discord" />
+            <span class="name">Discord</span>
+            <span class="dim">{!s().enabled ? tl('Not set up on this server') : s().users.length > 0 ? tlf('{0} connected', s().users.length) : tl('Not connected')}</span>
+          </div>
+          <Show when={s().enabled}>
+            <Show when={s().users.length === 0}>
+              <div class="dim">{tl('Connecting adds you to the Tradoor Terminal server, so the bot can send you direct messages.')}</div>
+            </Show>
+            <For each={s().users}>
               {(user) => (
-                <div class="set-row">
-                  <Icon name="send" size={13} />
-                  <span class="grow">{user.name ?? tl('Discord account')}</span>
-                  <span class="num dim">{tl('linked')} {formatDateTime(user.linkedAt).slice(0, 16)}</span>
+                <div class="notify-row" classList={{ off: user.muted }}>
+                  <span class="who">{user.name ?? tl('Discord account')}</span>
+                  <span class="num dim">{tl('since')} {formatDateTime(user.linkedAt).slice(0, 10)}</span>
                   <label class="check" data-tip="Off keeps the account connected but sends it nothing">
                     <input type="checkbox" checked={!user.muted} onChange={(e) => void act(() => api.discordMute(user.userId, !e.currentTarget.checked), e.currentTarget.checked ? 'Turned on.' : 'Turned off.')} />
                     {tl('On')}

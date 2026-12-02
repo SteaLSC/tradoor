@@ -44,6 +44,18 @@ const MAX_TEXT: usize = 1900;
 const SUPPRESS_EMBEDS: u64 = 1 << 2;
 /// Discord's answer when the user does not take direct messages from the server.
 const CANNOT_MESSAGE: i64 = 50007;
+/// Discord's answer when the bot shares no server with the user: the bot is not
+/// in the Tradoor server, or adding the user to it failed.
+const NO_MUTUAL_GUILD: i64 = 50278;
+
+/// What to tell a reader whose message Discord would not deliver.
+fn undelivered(e: &Refused) -> String {
+    match e.code {
+        CANNOT_MESSAGE => "Discord will not let the bot message you. In Discord, open the Tradoor Terminal server's menu → Privacy Settings and turn on Direct Messages, then press Send a test in Settings.".into(),
+        NO_MUTUAL_GUILD => "The bot could not add you to the Tradoor Terminal server, so it may not message you yet. This is on our side; try again later.".into(),
+        _ => format!("Discord refused the message: {}.", e.message),
+    }
+}
 
 pub struct User {
     pub user_id: i64,
@@ -187,7 +199,8 @@ impl Discord {
 
         // Already a member answers 204; either way they can be written to then.
         if let Err(e) = self.bot(reqwest::Method::PUT, &format!("/guilds/{}/members/{user_id}", self.guild), Some(json!({ "access_token": access }))).await {
-            tracing::warn!(error = %e, "adding a discord user to the server");
+            // Unknown Guild here means the bot was never invited to it, or the id is wrong.
+            tracing::warn!(error = %e, guild = %self.guild, "adding a discord user to the server");
         }
         let dm = self.bot(reqwest::Method::POST, "/users/@me/channels", Some(json!({ "recipient_id": user_id.to_string() }))).await.map_err(|e| anyhow::anyhow!("opening a direct message: {e}"))?;
         let dm_channel: i64 = dm["id"].as_str().and_then(|id| id.parse().ok()).ok_or_else(|| anyhow::anyhow!("opening a direct message: no id"))?;
@@ -201,21 +214,21 @@ impl Discord {
             )
             .await?;
         let hello = format!("Tradoor Terminal is connected — {}. Your alerts will arrive here.", stamp(now_ms(), offset));
-        let dms_open = match self.send_now(dm_channel, &hello).await {
-            Ok(_) => true,
-            Err(e) if e.code == CANNOT_MESSAGE => false,
+        let undelivered = match self.send_now(dm_channel, &hello).await {
+            Ok(_) => None,
             Err(e) => {
                 tracing::warn!(error = %e, "sending the first discord message");
-                true
+                Some(undelivered(&e))
             }
         };
-        Ok(Finished::Linked { name, dms_open, site: redirect.trim_end_matches(CALLBACK_PATH).to_string() })
+        Ok(Finished::Linked { name, undelivered, site: redirect.trim_end_matches(CALLBACK_PATH).to_string() })
     }
 }
 
 enum Finished {
     Stale,
-    Linked { name: Option<String>, dms_open: bool, site: String },
+    /// Why the first message did not arrive, when it did not.
+    Linked { name: Option<String>, undelivered: Option<String>, site: String },
 }
 
 /// Where Discord sends the reader back to, on whichever site they came from.
@@ -392,8 +405,8 @@ pub async fn test(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     for user in &users {
         let text = format!("Tradoor Terminal test message — {}. Alerts will arrive like this.", stamp(now, user.utc_offset));
         if let Err(e) = discord.send_now(user.dm_channel, &text).await {
-            let why = if e.code == CANNOT_MESSAGE { "Discord will not deliver it: turn on direct messages from the Tradoor Terminal server in Discord's privacy settings".to_string() } else { format!("Discord refused it: {}", e.message) };
-            return Err(ApiError(StatusCode::BAD_GATEWAY, why));
+            tracing::warn!(error = %e, "sending a discord test message");
+            return Err(ApiError(StatusCode::BAD_GATEWAY, undelivered(&e)));
         }
     }
     Ok(Json(json!({ "sent": users.len() })))
@@ -416,15 +429,11 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<Callback>) 
         return page("Not connected", why, None);
     };
     match discord.finish(code, link).await {
-        Ok(Finished::Linked { name, dms_open: true, site }) => {
+        Ok(Finished::Linked { name, undelivered: None, site }) => {
             let who = name.map(|n| format!(" as {}", escape(&n))).unwrap_or_default();
             page("Discord connected", &format!("Connected{who}. The bot sent you a direct message, and your alerts will arrive there. You can close this tab."), Some(&site))
         }
-        Ok(Finished::Linked { dms_open: false, site, .. }) => page(
-            "Almost there",
-            "Connected, but Discord will not let the bot message you. In Discord, open the Tradoor Terminal server's menu → Privacy Settings and turn on Direct Messages, then press Send a test in Settings.",
-            Some(&site),
-        ),
+        Ok(Finished::Linked { undelivered: Some(why), site, .. }) => page("Almost there", &format!("Connected, but no message arrived yet. {}", escape(&why)), Some(&site)),
         Ok(Finished::Stale) => page("Link expired", "This link was used already or is too old. Press Connect Discord in Settings again.", None),
         Err(e) => {
             tracing::warn!(error = %e, "connecting a discord user");

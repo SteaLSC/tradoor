@@ -407,6 +407,13 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .set-body .lead { margin: -4px 0 4px; line-height: 1.55; color: var(--dim); }
 .set-card { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; border: 1px solid var(--border); background: var(--surface-2); }
 .set-card h3 { margin: 0; font-size: .625rem; font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.notify-head { display: flex; align-items: center; gap: 9px; }
+.notify-head .name { flex: 1; color: var(--text); font-weight: 600; }
+.notify-logo { flex: none; padding: 0; }
+.notify-row { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 2px 0 2px 27px; color: var(--muted); }
+.notify-row .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.notify-row.off .who { color: var(--dim); text-decoration: line-through; }
+.notify-card .set-actions { padding-left: 27px; }
 .set-card.danger { border-color: color-mix(in oklab, var(--bear) 35%, var(--border)); }
 .set-card .note { padding: 0; }
 .set-row { display: flex; align-items: center; gap: 10px; min-height: 24px; color: var(--muted); }
