@@ -1496,6 +1496,8 @@ table.venues tr.off td { color: var(--dim); }
 .tp-menu { left: 4px; top: 24px; width: 230px; max-width: calc(100% - 8px); max-height: min(420px, 75%); overflow-y: auto; }
 .tp-menu .cap { padding: 5px 8px; color: var(--muted); font-size: .6875rem; }
 .tp-menu .sym { display: flex; align-items: center; gap: 6px; }
+.tp-menu .tp-quick { display: flex; gap: 4px; padding: 0 8px 5px; }
+.tp-menu .tp-quick .tb { flex: 1; justify-content: center; }
 .fl-menu { right: 4px; top: 24px; width: 268px; max-width: calc(100% - 8px); max-height: min(420px, 70%); overflow-y: auto; }
 .fl-menu .cap { padding: 5px 8px; color: var(--muted); font-size: .6875rem; }
 .fl-menu .cap.note { border-top: 1px solid var(--border); color: var(--dim); line-height: 1.5; }

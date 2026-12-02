@@ -78,6 +78,12 @@ export function TapePanel(props: { panel: TapePanelState }) {
     setPicking((v) => !v);
     void Promise.all([import('../lib/tape-merge'), catalog()]).then(([{ coinMarkets }, c]) => setChoices([...coinMarkets(market(), c.products)]));
   };
+  /** Every exchange that lists the coin, or only its perpetuals or spot pairs; none is this one alone. */
+  const pickAll = (kind: '' | '-perp' | '-spot' | null) => {
+    const own = parseMarket(market())?.venue;
+    const next = kind === null ? [] : choices().map(([v]) => v).filter((v) => v !== own && v.endsWith(kind));
+    patchPanel(id, { venues: next.length > 0 ? next : undefined });
+  };
   const toggle = (venue: Venue) => {
     const now = others();
     const next = now.includes(venue) ? now.filter((v) => v !== venue) : [...now, venue];
@@ -240,6 +246,12 @@ export function TapePanel(props: { panel: TapePanelState }) {
       <Show when={picking()}>
         <div class="menu tp-menu" onPointerDown={(e) => e.stopPropagation()}>
           <div class="cap">{tl('Print trades from')}</div>
+          <div class="tp-quick">
+            <button class="tb" onClick={() => pickAll('')}>{tl('All')}</button>
+            <button class="tb" onClick={() => pickAll('-perp')}>{tl('Perps')}</button>
+            <button class="tb" onClick={() => pickAll('-spot')}>{tl('Spot')}</button>
+            <button class="tb" onClick={() => pickAll(null)}>{tl('None')}</button>
+          </div>
           <For each={choices()} fallback={<div class="cap">{tl('Finding where it trades…')}</div>}>
             {([venue, m]) => {
               const own = () => venue === parseMarket(market())?.venue;
@@ -255,9 +267,6 @@ export function TapePanel(props: { panel: TapePanelState }) {
               );
             }}
           </For>
-          <Show when={others().length > 0}>
-            <button onClick={() => patchPanel(id, { venues: undefined })}>{tl('This exchange only')}</button>
-          </Show>
         </div>
       </Show>
       <div class="flowcanvas" ref={host} onPointerEnter={() => setPaused(true)} onPointerLeave={() => setPaused(false)}>
