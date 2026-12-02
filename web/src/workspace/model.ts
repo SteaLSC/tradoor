@@ -6,7 +6,7 @@
  * Every operation here mutates a draft; the store clones, applies and
  * reconciles, so the tree functions stay plain and testable.
  */
-import { DEFAULT_MARKET, isChartMarket, isMarket } from '../lib/markets';
+import { DEFAULT_MARKET, isChartMarket, isMarket, VENUES, type Venue } from '../lib/markets';
 import { readStyles, type StudyStyles } from '../lib/study-style';
 import { FLAGS, isSection, SECTION_NAME_MAX, sectionName } from '../lib/watchlist';
 
@@ -170,6 +170,8 @@ export interface TapePanelState extends PanelBase {
   /** Orders smaller than this, in dollars, are left out. */
   minUsd: number;
   unit: SizeUnit;
+  /** Other exchanges whose trades of the same coin print here too (`bybit-perp`...). */
+  venues?: string[];
 }
 
 export interface FlowPanelState extends PanelBase {
@@ -472,6 +474,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     const n = Number(raw.minUsd);
     if (Number.isFinite(n) && n >= 0) p.minUsd = n;
     if (p.type !== 'liquidations' && raw.unit === 'coins') p.unit = 'coins';
+    if (p.type === 'tape' && Array.isArray(raw.venues)) p.venues = raw.venues.filter((v: unknown) => VENUES.includes(v as Venue)).slice(0, 40);
     if (p.type === 'dom') {
       const ticks = Number(raw.ticks);
       if (Number.isInteger(ticks) && ticks >= 0 && ticks <= 100_000) p.ticks = ticks;

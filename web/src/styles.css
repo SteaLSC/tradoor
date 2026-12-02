@@ -1493,6 +1493,9 @@ table.venues tr.off td { color: var(--dim); }
 .fl-note { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: .6875rem; }
 .fl-note .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb.danger:hover:not(:disabled) { color: var(--bear); }
+.tp-menu { left: 4px; top: 24px; width: 230px; max-width: calc(100% - 8px); max-height: min(420px, 75%); overflow-y: auto; }
+.tp-menu .cap { padding: 5px 8px; color: var(--muted); font-size: .6875rem; }
+.tp-menu .sym { display: flex; align-items: center; gap: 6px; }
 .fl-menu { right: 4px; top: 24px; width: 268px; max-width: calc(100% - 8px); max-height: min(420px, 70%); overflow-y: auto; }
 .fl-menu .cap { padding: 5px 8px; color: var(--muted); font-size: .6875rem; }
 .fl-menu .cap.note { border-top: 1px solid var(--border); color: var(--dim); line-height: 1.5; }
