@@ -480,6 +480,13 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   .set-body .swatches.one { grid-template-columns: minmax(0, 1fr); }
   /* A phone zooms into a field whose text is under 16px when it is tapped. */
   .set-body input.box:not([readonly]), .set-body select.box { font-size: 1rem; }
+  /* …and so is tall enough to hold that text, and drawn the same on every phone:
+     no system rounding or gloss, a drawn caret instead of Safari's. */
+  .set-body input.box:not([readonly]) { height: 36px; padding: 0 10px; }
+  .set-body select.box { height: 36px; padding: 0 30px 0 10px; border-radius: 0; -webkit-appearance: none; appearance: none; color: var(--text);
+    background-color: var(--surface-2);
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
 }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
 .swatch { display: flex; align-items: center; gap: 6px; font-size: .6875rem; color: var(--muted); }
