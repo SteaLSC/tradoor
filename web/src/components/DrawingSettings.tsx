@@ -27,6 +27,7 @@ import { useDismiss } from '../lib/dismiss';
 import { ColorField } from './ColorField';
 import { PositionTicket } from './PositionTicket';
 import { tl } from '../lib/i18n';
+import { Tabs } from './controls';
 
 export interface DrawingPatch {
   style: Style;
@@ -184,15 +185,7 @@ export function DrawingSettings(props: {
           ✕
         </button>
       </header>
-      <nav class="dtabs">
-        <For each={tabs}>
-          {(t) => (
-            <button classList={{ on: tab() === t }} onClick={() => setTab(t)}>
-              {t[0]!.toUpperCase() + t.slice(1)}
-            </button>
-          )}
-        </For>
-      </nav>
+      <Tabs items={tabs.map((t) => ({ id: t, label: t[0]!.toUpperCase() + t.slice(1) }))} value={tab()} onChange={setTab} />
 
       <div class="dbody">
         <Show when={tab() === 'inputs' && kind === 'avwap'}>

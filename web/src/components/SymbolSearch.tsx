@@ -12,6 +12,7 @@ import { isChartMarket, isMarket, ratioOf, symbolOf, venueLabel } from '../lib/m
 import { CATEGORIES, inCategory, popularity, rank, type Category, type Kind, type Sort } from '../lib/symbol-rank';
 import { tl, tlf } from '../lib/i18n';
 import { Icon } from '../lib/icons';
+import { Tabs } from './controls';
 
 const EXCHANGE_IDS = LIVE_EXCHANGES.map((e) => e.id);
 
@@ -207,15 +208,7 @@ export function SymbolSearch(props: {
           </button>
         </header>
         <nav class="ss-groups">
-          <div class="ss-tabs">
-            <For each={categories()}>
-              {(c) => (
-                <button classList={{ on: category() === c.id }} onClick={() => setCategory(c.id)}>
-                  {tl(c.label)}
-                </button>
-              )}
-            </For>
-          </div>
+          <Tabs class="ss-tabs" items={categories().map((c) => ({ id: c.id, label: tl(c.label) }))} value={category()} onChange={setCategory} />
           <button class="ss-venue" classList={{ on: venuesOpen(), picked: !!picked() }} aria-expanded={venuesOpen()} aria-label={picked()?.name ?? tl('All exchanges')} onClick={() => setVenuesOpen((o) => !o)}>
             <Show when={picked()} fallback={<Icon name="filter" size={13} />}>
               {(x) => <ExchangeLogo exchange={x()} size={15} />}

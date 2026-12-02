@@ -33,6 +33,7 @@ import { toast } from '../lib/toasts';
 import type { AlertSort, AlertsPanelState } from '../workspace/model';
 import { marketOf, patchPanel, targetChart } from '../workspace/store';
 import { tl, tlf } from '../lib/i18n';
+import { Tabs } from '../components/controls';
 
 const SORTS: { value: AlertSort; label: string }[] = [
   { value: 'newest', label: 'Newest first' },
@@ -175,17 +176,25 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
 
   return (
     <div class="panelcol al">
-      <div class="al-tabs">
-        <button classList={{ on: tab() === 'alerts' }} onClick={() => setTab('alerts')}>
-          {tl('Alerts')}
-        </button>
-        <button classList={{ on: tab() === 'log' }} onClick={() => setTab('log')}>
-          {tl('Log')}
-          <Show when={unread() > 0}>
-            <span class="al-badge">{unread()}</span>
-          </Show>
-        </button>
-      </div>
+      <Tabs
+        class="al-tabs"
+        items={[
+          { id: 'alerts', label: tl('Alerts') },
+          {
+            id: 'log',
+            label: (
+              <>
+                {tl('Log')}
+                <Show when={unread() > 0}>
+                  <span class="al-badge">{unread()}</span>
+                </Show>
+              </>
+            ),
+          },
+        ]}
+        value={tab()}
+        onChange={setTab}
+      />
       <Show when={telegramMissing()}>
         <button class="al-notice" onClick={() => setOverlay({ kind: 'settings' })}>
           {tl('▲ Alerts are not going to Telegram — this browser has no chat linked. Connect it in Settings.')}

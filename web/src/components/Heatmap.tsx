@@ -21,7 +21,7 @@ import { doc, marketOf, patchPanel, timeframeOf } from '../workspace/store';
 import type { ChartPanelState } from '../workspace/model';
 import { tfMs } from '../lib/timeframes';
 import { formatClock } from '../lib/timezone';
-import { Switch } from './Switch';
+import { Segmented, Switch, Tabs } from './controls';
 
 let worker: Worker | null = null;
 const hovers = new Map<string, (cell: HeatHover | null) => void>();
@@ -341,13 +341,7 @@ export function Heatmap(own: HeatmapProps) {
   const Choice = <T extends string | number | boolean>(p: { label: string; value: T; options: readonly (readonly [T, string])[]; set: (v: T) => void; tip?: string }) => (
     <div class="heat-row" data-tip={p.tip}>
       <span class="dim">{p.label}</span>
-      <For each={p.options}>
-        {([v, label]) => (
-          <button class="tb" classList={{ on: p.value === v }} onClick={() => p.set(v)}>
-            {label}
-          </button>
-        )}
-      </For>
+      <Segmented label={p.label} items={p.options.map(([id, label]) => ({ id, label }))} value={p.value} onChange={p.set} />
     </div>
   );
   const onOff = [
@@ -380,17 +374,16 @@ export function Heatmap(own: HeatmapProps) {
               </button>
             </div>
             <div class="heat-row">
-              <span class="heat-tabs">
-                <button class="tb" classList={{ on: tab() === 'general' }} onClick={() => setTab('general')}>
-                  General
-                </button>
-                <button class="tb" classList={{ on: tab() === 'interaction' }} onClick={() => setTab('interaction')}>
-                  Interaction
-                </button>
-                <button class="tb" classList={{ on: tab() === 'aggregate' }} onClick={() => setTab('aggregate')}>
-                  Aggregate{markets().length > 1 ? ` ${markets().length}` : ''}
-                </button>
-              </span>
+              <Tabs
+                class="heat-tabs"
+                items={[
+                  { id: 'general', label: 'General' },
+                  { id: 'interaction', label: 'Interaction' },
+                  { id: 'aggregate', label: `Aggregate${markets().length > 1 ? ` ${markets().length}` : ''}` },
+                ]}
+                value={tab()}
+                onChange={setTab}
+              />
             </div>
             <Show when={tab() === 'general'}>
               <Choice label="Resolution" value={settings().resolution} options={[['hd', 'HD'], ['sd', 'SD']] as const} set={(resolution) => change({ resolution })} tip="HD: a cell a row of the book, for lower timeframes. SD: four rows a cell, for higher ones" />
