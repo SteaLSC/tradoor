@@ -44,6 +44,8 @@ body {
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.35; }
 input, select { font: inherit; color: inherit; }
+/* One look for every tick box, radio and slider: the theme's accent, never the browser's blue. */
+input[type='checkbox'], input[type='radio'], input[type='range'] { accent-color: var(--primary); }
 select { background: var(--surface-2); border: 1px solid var(--border); padding: 0 2px; height: 18px; font-size: .6875rem; }
 :focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
 ::selection { background: color-mix(in oklab, var(--primary) 35%, transparent); }
@@ -251,7 +253,7 @@ button:has(> svg) > span, .venue-name, .sig-score .div { text-box: trim-both cap
 .set-sub { margin: 4px 0 2px; }
 .layout-menu .lm-sync-cap { margin-top: 4px; border-top: 1px solid var(--border); }
 .layout-menu .lm-sync { padding: 5px 10px; }
-.switch { position: relative; flex: none; width: 26px; height: 14px; border-radius: 7px; background: var(--surface-3); transition: background 0.12s; }
+.switch { position: relative; flex: none; width: 26px; height: 14px; padding: 0; border: 0; border-radius: 7px; background: var(--surface-3); cursor: pointer; transition: background 0.12s; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); transition: transform 0.12s, background 0.12s; }
 .switch.on { background: color-mix(in oklab, var(--primary) 45%, transparent); }
 .switch.on::after { transform: translateX(12px); background: var(--primary); }
@@ -990,7 +992,7 @@ table.venues tr.off td { color: var(--dim); }
 .palette .grid button.cur { outline: 2px solid var(--primary); outline-offset: 1px; }
 .palette .custom, .palette .opacity { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: .6875rem; }
 .palette .custom input { width: 26px; height: 22px; padding: 0; border: 1px solid var(--border); background: none; }
-.palette .opacity input { flex: 1; accent-color: var(--primary); }
+.palette .opacity input { flex: 1; }
 .dtoolbar { position: absolute; top: 6px; left: 50%; z-index: 7; display: flex; align-items: center; gap: 4px; transform: translateX(-50%); padding: 3px 4px 3px 8px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 6px 20px #0009; font-size: .6875rem; }
 .dtoolbar .name { margin-right: 4px; color: var(--muted); white-space: nowrap; }
 .dtoolbar > button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: var(--muted); }
@@ -1758,7 +1760,7 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .tr-types, .tr-steps { padding: 0; }
 .tr-types button { flex: 1; padding: 4px 0; font-size: .6875rem; }
 .tr-steps button { flex: 1; padding: 2px 0; border: 1px solid var(--border); }
-.tr-ticket input[type='range'] { width: 100%; accent-color: var(--primary); }
+.tr-ticket input[type='range'] { width: 100%; }
 .tr-ticket .dinput { width: 100%; }
 .tr-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px; }
 .tr-sides button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px; color: #fff; font-size: .75rem; font-weight: 600; }
@@ -1961,10 +1963,7 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .heat-row > .dim { width: 72px; }
 .heat-head { gap: 8px; }
 .heat-head .heat-since { flex: 1; text-align: right; }
-.heat-switch { position: relative; width: 30px; height: 16px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer; }
-.heat-switch i { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
-.heat-switch.on { background: color-mix(in oklab, var(--primary) 30%, var(--bg)); border-color: var(--primary); }
-.heat-switch.on i { left: 16px; background: var(--primary); }
+.heat-head .heat-x { margin-left: auto; }
 /* A phone: the settings rise from the foot of the screen, under the thumb. */
 @media (max-width: 640px) {
   .heatmenu { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto; max-height: 70vh; }
@@ -1980,7 +1979,7 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .heat-venues { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
 .heat-venue { display: flex; align-items: center; gap: 5px; padding: 2px 0; cursor: pointer; }
 .heat-venue:not(.on) span:first-of-type { color: var(--muted); }
-.heat-venue input { margin: 0; accent-color: var(--primary); }
+.heat-venue input { margin: 0; }
 /* The footprint's magnifier: the heatmap's lens, narrower, a bar of who took the row. */
 .fp-lens { width: 180px; }
 .fp-split { display: flex; height: 5px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; background: var(--border); }

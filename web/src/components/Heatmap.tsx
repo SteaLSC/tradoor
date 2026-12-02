@@ -21,6 +21,7 @@ import { doc, marketOf, patchPanel, timeframeOf } from '../workspace/store';
 import type { ChartPanelState } from '../workspace/model';
 import { tfMs } from '../lib/timeframes';
 import { formatClock } from '../lib/timezone';
+import { Switch } from './Switch';
 
 let worker: Worker | null = null;
 const hovers = new Map<string, (cell: HeatHover | null) => void>();
@@ -373,10 +374,8 @@ export function Heatmap(own: HeatmapProps) {
           <div class="heatmenu" style={{ left: `${Math.max(8, Math.min(at().left, innerWidth - 328))}px`, top: `${at().top}px` }} onPointerDown={(e) => e.stopPropagation()}>
             <div class="heat-row heat-head">
               <b>Heatmap</b>
-              <button class="heat-switch on" aria-label="Turn the heatmap off" data-tip="Turn the heatmap off" onClick={() => props.onClose()}>
-                <i />
-              </button>
-              <button class="iconbtn" aria-label="Close the settings" onClick={() => setOpen(false)}>
+              <Switch on label="Turn the heatmap off" onChange={() => props.onClose()} />
+              <button class="iconbtn heat-x" aria-label="Close the settings" onClick={() => setOpen(false)}>
                 <Icon name="close" size={12} />
               </button>
             </div>
