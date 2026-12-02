@@ -123,8 +123,6 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
   'bybit-perp': 1000,
   'okx-spot': 100,
   'okx-perp': 100,
-  'bitget-spot': 200,
-  'bitget-perp': 200,
   'hyperliquid-perp': 5000,
   'kraken-spot': 720,
   'kraken-perp': 2000,
@@ -136,9 +134,10 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
 /**
  * The newer exchanges': a bar under the thousand Gate takes, as a range may touch
  * one more than it spans, and every one of them can do that. Bitfinex comes
- * through the relay, where few pages count, and Coinbase serves three hundred.
+ * through the relay, where few pages count, and Coinbase serves three hundred;
+ * Bitget and Bitunix two hundred.
  */
-const pageLimit = ({ venue }: MarketRef): number => PAGE_LIMIT[venue] ?? (venue === 'coinbase-spot' ? 299 : venue.startsWith('bitfinex') ? 10000 : 999);
+const pageLimit = ({ venue }: MarketRef): number => PAGE_LIMIT[venue] ?? (venue === 'coinbase-spot' ? 299 : venue.startsWith('bitfinex') ? 10000 : /^bit(get|unix)/.test(venue) ? 200 : 999);
 
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -150,8 +149,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * rest of the page and its next load are told (see reach).
  */
 // Kraken Futures answers with an empty Access-Control-Allow-Origin, which no browser
-// accepts; Bitfinex's candles and Deribit's chart data with none at all; BingX refuses any page.
-const RELAYED = new Set(['futures.kraken.com', 'api-pub.bitfinex.com', 'www.deribit.com', 'open-api.bingx.com']);
+// accepts; Bitfinex's candles and Deribit's chart data with none at all; BingX and Bitunix refuse any page.
+const RELAYED = new Set(['futures.kraken.com', 'api-pub.bitfinex.com', 'www.deribit.com', 'open-api.bingx.com', 'fapi.bitunix.com']);
 
 /**
  * A request that has not begun to answer by now is taken as refused: a

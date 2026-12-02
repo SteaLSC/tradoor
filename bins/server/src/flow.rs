@@ -53,7 +53,7 @@ use crate::trades::{self, Print};
 /// counted on those in their own browser (lib/flow-local). Their sizes were
 /// measured the same way, over half an hour of a quiet afternoon (2026-12-02),
 /// and the smallest held to `MIN_THRESHOLD`.
-const MARKETS: [(&str, f64); 24] = [
+const MARKETS: [(&str, f64); 25] = [
     ("binance-spot:BTCUSDT", 1_000_000.0),
     ("binance-perp:BTCUSDT", 5_000_000.0),
     ("bybit-spot:BTCUSDT", 1_000_000.0),
@@ -78,6 +78,7 @@ const MARKETS: [(&str, f64); 24] = [
     ("deribit-perp:BTCUSD", 200_000.0),
     ("coinbase-spot:BTCUSD", 50_000.0),
     ("bitstamp-spot:BTCUSD", 10_000.0),
+    ("bitunix-perp:BTCUSDT", 200_000.0),
 ];
 /// How many of `MARKETS` a reader's own coins are looked for on.
 const READER_MARKETS: usize = 11;
@@ -939,7 +940,7 @@ mod tests {
     #[test]
     fn each_market_is_measured_against_its_own_size() {
         let markets = btc_markets();
-        assert_eq!(markets.len(), 24);
+        assert_eq!(markets.len(), 25);
         assert!(markets.contains(&"binance-perp:BTCUSDT".to_string()) && markets.contains(&"hyperliquid-perp:BTCUSD".to_string()));
         assert!(markets.iter().all(|m| MarketRef::parse(m).is_some_and(|r| !trades::stream_urls(r.venue).is_empty())), "every one of them has a stream to read");
         assert!(fixed_threshold("binance-perp:BTCUSDT") > fixed_threshold("binance-spot:BTCUSDT"), "a perpetual turns over more, so it takes more to speak");

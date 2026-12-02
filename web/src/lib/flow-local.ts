@@ -21,6 +21,7 @@ const VENUES: readonly [string, string][] = [
   ['bingx-spot', 'USDT'],
   ['bingx-perp', 'USDT'],
   ['blofin-perp', 'USDT'],
+  ['bitunix-perp', 'USDT'],
   ['bitfinex-spot', 'USD'],
   ['bitfinex-perp', 'USDT'],
   ['deribit-perp', 'USD'],
