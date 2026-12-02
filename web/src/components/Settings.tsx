@@ -487,7 +487,17 @@ function PushCard() {
         await sub.unsubscribe();
         sub = null;
       }
-      sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      try {
+        sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      } catch (e) {
+        // The browser could not reach its own push service: nothing of ours yet.
+        const brave = 'brave' in navigator;
+        throw new Error(
+          brave
+            ? 'Brave keeps push off: turn on Settings → Privacy and security → "Use Google services for push messaging", restart Brave, then try again.'
+            : `This browser could not reach its push service (${e instanceof Error ? e.message : String(e)}). A VPN or network that blocks Google can cause it, as can browsers built without Google's services. Try another browser, or Telegram or Discord.`,
+        );
+      }
       const j = sub.toJSON();
       await json('/api/push', { method: 'POST', body: { endpoint: j.endpoint, keys: j.keys, label: deviceLabel(), ...clock() } });
       setNote('On for this device. A first notification is on its way.');
