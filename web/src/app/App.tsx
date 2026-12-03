@@ -375,6 +375,9 @@ const [messengerOpen, setMessengerOpen] = createSignal(false);
 function StatusBar() {
   return (
     <footer class="statusbar">
+      <a class="ver" href={`https://github.com/tradoor-terminal/tradoor/releases/tag/v${import.meta.env.VERSION}`} target="_blank" rel="noopener" data-tip="What's new in this release">
+        v{import.meta.env.VERSION}
+      </a>
       <span class="caps">{focusedPanel() ? panelTitle(focusedPanel()!) : tl('no panel focused')}</span>
       <For
         each={[
