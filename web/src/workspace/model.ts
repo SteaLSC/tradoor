@@ -86,6 +86,10 @@ export interface ChartPanelState extends PanelBase {
   /** How its studies and layers draw, where changed; see lib/study-style. */
   studyStyles: StudyStyles;
   log: boolean;
+  /** The price pane upside down. */
+  invert?: boolean;
+  /** The price scale at the chart's left edge. */
+  axisLeft?: boolean;
   /** `price:3,pct:1`. */
   paneWeights: string;
   /** TPO period — see TPO_SPLITS — drawn in place of candles; empty, candles. */
@@ -428,6 +432,8 @@ function readPanel(id: string, raw: unknown): Panel | null {
     p.removed = str(raw.removed, '');
     p.studyStyles = readStyles(raw.studyStyles);
     p.log = raw.log === true;
+    p.invert = raw.invert === true || undefined;
+    p.axisLeft = raw.axisLeft === true || undefined;
     p.legendShut = raw.legendShut === true;
     p.pctApart = raw.pctApart === true;
     p.line = raw.line === true;

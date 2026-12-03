@@ -218,8 +218,11 @@ impl ChartEngine {
         self.chart.set_tpo(raw);
     }
 
-    pub fn set_log_scale(&mut self, log: bool) {
-        self.chart.set_log_scale(log);
+    /// 1: logarithmic, 2: upside down, 4: at the left edge.
+    pub fn set_scale(&mut self, flags: u8) {
+        self.chart.set_log_scale(flags & 1 != 0);
+        self.chart.set_invert_scale(flags & 2 != 0);
+        self.chart.set_axis_left(flags & 4 != 0);
     }
 
     /// Negative clears the override.
@@ -331,19 +334,19 @@ impl ChartEngine {
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
-        self.chart.pointer_move(x, y);
+        self.chart.pointer_move(self.chart.chart_x(x), y);
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32, button: u16) {
-        self.chart.pointer_down(x, y, button);
+        self.chart.pointer_down(self.chart.chart_x(x), y, button);
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32) {
-        self.chart.pointer_up(x, y);
+        self.chart.pointer_up(self.chart.chart_x(x), y);
     }
 
     pub fn pointer_hold(&mut self, x: f32, y: f32) {
-        self.chart.pointer_hold(x, y);
+        self.chart.pointer_hold(self.chart.chart_x(x), y);
     }
 
     pub fn pointer_leave(&mut self) {
@@ -376,7 +379,7 @@ impl ChartEngine {
     }
 
     pub fn bar_time_at(&self, x: f32) -> Option<f64> {
-        self.chart.bar_time_at(x).map(|t| t as f64)
+        self.chart.bar_time_at(self.chart.chart_x(x)).map(|t| t as f64)
     }
 
     pub fn show_newest(&mut self) {
@@ -392,11 +395,11 @@ impl ChartEngine {
     }
 
     pub fn double_click(&mut self, x: f32, y: f32) {
-        self.chart.double_click(x, y);
+        self.chart.double_click(self.chart.chart_x(x), y);
     }
 
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        self.chart.wheel(x, y, dx, dy)
+        self.chart.wheel(self.chart.chart_x(x), y, dx, dy)
     }
 
     pub fn key(&mut self, key: &str) -> bool {

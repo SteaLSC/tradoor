@@ -331,7 +331,7 @@ export type ToWorker =
   | { t: 'depth'; id: string; bars: number }
   | { t: 'hidden'; id: string; value: string }
   | { t: 'studyStyles'; id: string; value: string }
-  | { t: 'log'; id: string; value: boolean }
+  | { t: 'log'; id: string; value: number }
   /** A TPO period — `1d`, `london`, `custom`… — drawn as profiles of the loaded bars. Empty: candles. */
   | { t: 'tpo'; id: string; value: string }
   /** TPO options, `key=value;key=value`. */

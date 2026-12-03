@@ -600,6 +600,10 @@ pub struct Chart {
     formulas: Vec<ComputedStudy>,
     hidden: Hidden,
     log_scale: bool,
+    /// The price pane upside down.
+    invert_scale: bool,
+    /// The price scale at the left edge: drawn as usual, then the sides swapped.
+    axis_left: bool,
     /// Stoch RSI in a pane of its own rather than in RSI's.
     pct_apart: bool,
     time: TimeScale,
@@ -706,6 +710,8 @@ impl Chart {
             formulas: Vec::new(),
             hidden: Hidden::default(),
             log_scale: false,
+            invert_scale: false,
+            axis_left: false,
             pct_apart: false,
             time: TimeScale::new(),
             view_ready: false,
@@ -1567,6 +1573,45 @@ impl Chart {
         }
     }
 
+    pub fn set_invert_scale(&mut self, invert: bool) {
+        if invert != self.invert_scale {
+            self.invert_scale = invert;
+            self.touch();
+        }
+    }
+
+    pub fn set_axis_left(&mut self, left: bool) {
+        if left != self.axis_left {
+            self.axis_left = left;
+            self.touch();
+            self.feed_dirty = true;
+        }
+    }
+
+    /// A pointer's x on the page as the chart lays itself out, the scale on the right.
+    pub fn chart_x(&self, x: f32) -> f32 {
+        let split = self.plot_width();
+        if !self.axis_left {
+            x
+        } else if x < self.width - split {
+            x + split
+        } else {
+            x - (self.width - split)
+        }
+    }
+
+    /// The other way: where an x the chart laid out stands on the page.
+    fn page_x(&self, x: f32) -> f32 {
+        let split = self.plot_width();
+        if !self.axis_left {
+            x
+        } else if x < split {
+            x + self.width - split
+        } else {
+            x - split
+        }
+    }
+
     pub fn set_log_scale(&mut self, log: bool) {
         if log != self.log_scale {
             self.log_scale = log;
@@ -1952,7 +1997,8 @@ impl Chart {
                     margins.1 = margins.1.max(f64::from(self.footprint_table(h.max(1.0)) + 24.0) / f64::from(h.max(1.0)));
                 }
             }
-            panes.push(PaneView { group: *g, plot: Rect { x: 0.0, y, w: plot_w, h: h.max(1.0) }, scale: PriceScale::new(mode, f64::from(y), f64::from(h.max(1.0)), margins), over: false });
+            let scale = PriceScale { invert: *g == Group::Price && self.invert_scale, ..PriceScale::new(mode, f64::from(y), f64::from(h.max(1.0)), margins) };
+            panes.push(PaneView { group: *g, plot: Rect { x: 0.0, y, w: plot_w, h: h.max(1.0) }, scale, over: false });
             y += h;
         }
         // Each overlay along the candle pane's foot, after the stacked panes so their order holds.
@@ -2157,6 +2203,9 @@ impl Chart {
                 }
             }
         }
+        if self.axis_left {
+            frame.swap_sides(self.plot_width());
+        }
         self.frame = frame;
         &self.frame
     }
@@ -2171,6 +2220,9 @@ impl Chart {
         f.begin(self.width, self.height, self.dpr, self.theme.background);
         if self.width >= 40.0 && self.height >= 60.0 && self.total_bars() > 0 && !self.loading && !self.panes.is_empty() && !self.hidden.contains("liquidations") {
             self.paint_feed(&mut f, now);
+        }
+        if self.axis_left {
+            f.swap_sides(self.plot_width());
         }
         self.feed = f;
         &self.feed
@@ -3617,16 +3669,16 @@ impl Chart {
                 .filter(|(x, y)| matches!(self.drag, Drag::None) && *x >= 0.0 && *x < pane.plot.w && *y >= pane.plot.y && *y <= pane.plot.bottom())
                 .map(|(_, y)| (y, pane.scale.price(f64::from(y)))),
             axis_x: pane.plot.w,
-            bar_x: hovered.map(|i| self.time.x(i as f64) as f32),
+            bar_x: hovered.map(|i| self.page_x(self.time.x(i as f64) as f32)),
             alert: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.alert_handle_at(x, y)),
             live: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.live_at(x, y)),
-            flow: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.flow_at(x, y)),
-            footprint: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.footprint_at(x, y)),
+            flow: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.flow_at(x, y)).map(|(i, x, y)| (i, self.page_x(x), y)),
+            footprint: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.footprint_at(x, y)).map(|c| FootprintCell { x: self.page_x(c.x), ..c }),
             tpo: self
                 .tpo_hovered()
                 .filter(|_| self.tool.is_none())
                 .and_then(|(k, bar)| tpo::hover(self.tpo_profiles.as_ref()?, &self.tpo_settings, k, self.bar(bar).map(|b| (bar, b.time)))),
-            mark: mark_at(pane.plot, self.table_top().unwrap_or(pane.plot.bottom())).filter(|_| self.page_mark).map(|(x, y)| (x, y, self.theme.ribbon_fast, self.theme.bear)),
+            mark: mark_at(pane.plot, self.table_top().unwrap_or(pane.plot.bottom())).filter(|_| self.page_mark).map(|(x, y)| (self.page_x(x), y, self.theme.ribbon_fast, self.theme.bear)),
             panes: self.panes.iter().skip(1).map(|p| (p.group.as_str(), p.plot.y)).collect(),
         }
     }

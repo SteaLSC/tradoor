@@ -1688,7 +1688,7 @@ function handle(msg: ToWorker): void {
       slot.markMeta();
       break;
     case 'log':
-      slot.engine.set_log_scale(msg.value);
+      slot.engine.set_scale(msg.value);
       break;
     case 'tpo':
       slot.engine.set_tpo(msg.value);

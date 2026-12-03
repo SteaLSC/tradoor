@@ -29,14 +29,14 @@ import { decimalsOf, formatPrice, formatTurnover, MAX_PRICE_DECIMALS } from '../
 import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readPref, writePref } from '../lib/prefs';
-import { candleStyles } from '../lib/theme';
-import { VenueTag } from '../lib/exchanges';
+import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
+import { ExchangeLogo, exchangeOfVenue, VenueTag } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
 import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
-import { isRatio, symbolOf, venueLabel } from '../lib/markets';
+import { isRatio, parseMarket, symbolOf, venueLabel } from '../lib/markets';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
@@ -250,7 +250,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** The drawing whose settings dialog is open. */
   const [editing, setEditing] = createSignal<number | null>(null);
   /** The chart's menu, the TPO profile it was opened on, if any, and the bar with no footprint it may fill. */
-  const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover; fill?: number } | null>(null);
+  const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover; fill?: number; axis?: boolean } | null>(null);
   /** The profile menu's prices, folded out. */
   const [tpoPrices, setTpoPrices] = createSignal(false);
   /** The alert a right-click landed on, and where its menu opens. */
@@ -760,6 +760,9 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const [overClock, setOverClock] = createSignal<{ y: number; price: number } | null>(null);
   const [overAlert, setOverAlert] = createSignal<{ id: number; y: number } | null>(null);
   const axisX = () => legend()?.axisX ?? 0;
+  /** The plot's edges on the page: the price scale on its right, or on its left. */
+  const plotLeft = () => (props.panel.axisLeft && axisX() > 0 ? (box?.clientWidth ?? 0) - axisX() : 0);
+  const plotRight = () => plotLeft() + axisX();
   // Not over an alert's line: its own label is there, with its own delete.
   // A ratio is no market an alert can watch: no clock on its axis.
   const clock = () => (isRatio(market()) || replayPicking() ? null : (overClock() ?? (tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null)));
@@ -1018,7 +1021,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   createEffect(() => send({ t: 'hidden', id: sid, value: `${props.panel.hidden},ema200` }));
   // The line chart rides with the styles: the engine draws the closes as a line where `price/line` has a width, in the theme's colour.
   createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme)].filter(Boolean).join(';') }));
-  createEffect(() => send({ t: 'log', id: sid, value: props.panel.log }));
+  // 1: logarithmic, 2: upside down, 4: on the left.
+  createEffect(() => send({ t: 'log', id: sid, value: +props.panel.log | (props.panel.invert ? 2 : 0) | (props.panel.axisLeft ? 4 : 0) }));
   createEffect(() => send({ t: 'tpo', id: sid, value: split() ?? '' }));
   createEffect(() => send({ t: 'tpoSettings', id: sid, value: serializeTpo(props.panel.tpoSettings) }));
   createEffect(() => send({ t: 'tpoEdits', id: sid, value: props.panel.tpoEdits ?? '' }));
@@ -1646,18 +1650,23 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   /** What the legend holds under its arrow: every row, the lower panes' too, as one handle folds them all. */
   const folded = () => layers().length + studies().length;
 
+  /** Whether the legend writes this part (Settings → General → Chart legend). */
+  const shows = (part: string) => doc.theme[part] !== '0';
+  /** A name with its settings after it, or the name alone: `Stochastics 80 20 …` is `Stochastics`. */
+  const named = (label: string) => (shows(LEGEND.inputs) ? label : label.replace(/(\s+[-+]?[\d.,/]+%?)+$/, '').replace(/ [\d/]+ ribbon$/, ' ribbon') || label);
+
   /** A study's row in a legend: its name, its figures, and its buttons. */
   const studyRow = (s: StudyMeta) => (
     <LayerRow
-      label={tl(s.label)}
+      label={named(tl(s.label))}
       off={s.hidden}
       onToggle={() => toggleLayer(s.id)}
       // The strategy tester's rows: taken off by the tester, set in it.
       onRemove={() => (s.id === 'bt' ? patchTester({ open: false, alerts: false }) : s.id === 'bt-trades' ? patchTester({ draw: false }) : removeStudy(s.id))}
       onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
       // VWAP levels are read off their labels: two dozen figures would fill the row.
-      values={s.hidden || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
-      stats={s.hidden || plotStyle(props.panel.studyStyles, s.id, 'stats').off ? [] : s.stats}
+      values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
+      stats={s.hidden || !shows(LEGEND.values) || plotStyle(props.panel.studyStyles, s.id, 'stats').off ? [] : s.stats}
     />
   );
 
@@ -2075,7 +2084,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             const pick = pricePick();
             const at = legend()?.cursor?.price;
             if (pick && e.button === 0 && at && at > 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP) pick.set(at);
-            if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x < axisX()) replayFrom(p.x);
+            if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
             dropHold();
@@ -2106,6 +2115,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               setAlertMenu({ id: over.alert.id, x: Math.max(0, Math.min(p.x, box.clientWidth - 200)), y: Math.max(0, Math.min(p.y, box.clientHeight - 80)) });
               return;
             }
+            // On the price scale: the scale's own menu.
+            if (axisX() > 0 && (p.x < plotLeft() || p.x >= plotRight())) {
+              setMenu({ x: Math.max(0, Math.min(p.x, box.clientWidth - 220)), y: Math.max(0, Math.min(p.y, box.clientHeight - 170)), axis: true });
+              return;
+            }
             // On a TPO profile: MMT's menu for that profile, over the chart's own.
             const profile = tpoShown() ? (legend()?.tpo ?? undefined) : undefined;
             const fill = fillable();
@@ -2127,7 +2141,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <Show when={replayPicking() && legend()?.barX}>
             {(x) => (
               <>
-                <div class="replay-after" style={{ left: `${x()}px`, width: `${Math.max(0, axisX() - x())}px` }} />
+                <div class="replay-after" style={{ left: `${x()}px`, width: `${Math.max(0, plotRight() - x())}px` }} />
                 <div class="replay-line" style={{ left: `${x()}px` }} />
               </>
             )}
@@ -2217,7 +2231,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             {(c) => (
               <button
                 class="alert-add"
-                style={{ left: `${axisX() - 22}px`, top: `${c().y - 9}px` }}
+                style={{ left: `${props.panel.axisLeft ? plotLeft() + 4 : axisX() - 22}px`, top: `${c().y - 9}px` }}
                 data-tip={tlf('Add alert at {0}', formatPrice(c().price, digitsFor(market(), c().price)))}
                 onPointerEnter={() => setOverClock(c())}
                 onPointerLeave={() => setOverClock(null)}
@@ -2266,7 +2280,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 shape={(liveShapes()[market()] ?? [])[-2_000_000 - h().id]}
                 market={market()}
                 y={h().y}
-                axisRight={(box?.clientWidth ?? 0) - axisX()}
+                axisRight={(box?.clientWidth ?? 0) - plotRight()}
                 onEnter={() => setOverEntry(h())}
                 onLeave={() => dragging() || setOverEntry(null)}
                 onDrag={(e, side) => startExitDrag(e, side, h())}
@@ -2275,7 +2289,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </Show>
           <Show when={exitDrag()}>
             {(d) => (
-              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl' }} style={{ top: `${d().y}px`, width: `${axisX()}px` }}>
+              <div class="live-ghost" classList={{ tp: d().side === 'tp', sl: d().side === 'sl' }} style={{ top: `${d().y}px`, left: `${plotLeft()}px`, width: `${axisX()}px` }}>
                 <span>{d().text}</span>
               </div>
             )}
@@ -2285,7 +2299,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               <div
                 class="alert-label"
                 // In the line's own colour, whole: a faint line's label must still read.
-                style={{ right: `${(box?.clientWidth ?? 0) - axisX() + 22}px`, top: `${h().y - 11}px`, '--al': h().alert.style?.color?.slice(0, 7) }}
+                style={{ right: `${(box?.clientWidth ?? 0) - plotRight() + 22}px`, top: `${h().y - 11}px`, '--al': h().alert.style?.color?.slice(0, 7) }}
                 onPointerEnter={() => setOverAlert({ id: h().alert.id, y: h().y })}
                 onPointerLeave={() => setOverAlert(null)}
                 onPointerDown={(e) => e.stopPropagation()}
@@ -2315,12 +2329,29 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </div>
             )}
           </Show>
-          <div class="legend">
+          {/* Faint, behind the bars' meaning: the market, its exchange and timeframe, and the reader's own line (Settings → General). */}
+          <Show when={doc.theme[WATERMARK.on] === '1' && axisX() > 0}>
+            <div class={`watermark at-${doc.theme[WATERMARK.at] ?? 'mc'}`} style={{ left: `${plotLeft()}px`, width: `${axisX()}px`, height: `${Math.min(...(legend()?.panes ?? []).map((p) => p.top), box.clientHeight - 26)}px` }}>
+              <div class="wm-main">
+                <Show when={!isRatio(market())}>
+                  <ExchangeLogo exchange={exchangeOfVenue(parseMarket(market())?.venue ?? '')} size={44} />
+                </Show>
+                {symbolOf(market())}
+              </div>
+              <div class="wm-sub">
+                {tfLabel(timeframe())} · {venueLabel(market())}
+              </div>
+              <Show when={doc.theme[WATERMARK.text]}>{(text) => <div class="wm-sub">{text()}</div>}</Show>
+            </div>
+          </Show>
+          <div class="legend" style={plotLeft() ? { left: `${plotLeft() + 6}px` } : undefined}>
             <div class="line">
               <span class="title">{symbolOf(market())}</span>
               <span class="dim where">
-                {tfLabel(timeframe())}
-                {split() ? ` · TPO ${tl(TPO_SPLITS.find((t) => t.value === split())?.label)}` : ''} · {venueLabel(market())}
+                <Show when={shows(LEGEND.bar)}>
+                  {tfLabel(timeframe())}
+                  {split() ? ` · TPO ${tl(TPO_SPLITS.find((t) => t.value === split())?.label)}` : ''} · {venueLabel(market())}
+                </Show>
                 <Show when={fpNote()}>
                   {(note) => (
                     <span class="dim" classList={{ warn: note().warn }} data-tip={note().tip}>
@@ -2329,7 +2360,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                   )}
                 </Show>
               </span>
-              <Show when={legend()}>
+              <Show when={shows(LEGEND.bar) && legend()}>
                 {(l) => (
                   <>
                     {/* Each figure apart from its letter, coloured as its bar, as TradingView reads them: run together, O3.2316H… was hard to read. */}
@@ -2352,7 +2383,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </Show>
             </div>
             <Show when={!props.panel.legendShut}>
-              <For each={layers()}>{(layer) => <LayerRow label={layerLabel(layer.id, layer.label)} off={hidden().has(layer.id)} onToggle={() => toggleLayer(layer.id)} onRemove={() => removeLayer(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
+              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} off={hidden().has(layer.id)} onToggle={() => toggleLayer(layer.id)} onRemove={() => removeLayer(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
             </Show>
             <For each={props.panel.legendShut ? [] : topStudies()}>{(s) => studyRow(s)}</For>
             {/* The list's own handle, under it: folded, the count is all that
@@ -2379,11 +2410,11 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             {(group) => (
               <>
                 <Show when={!props.panel.legendShut}>
-                  <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px` }}>
+                  <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: plotLeft() ? `${plotLeft() + 6}px` : undefined }}>
                     <For each={paneStudies(group)}>{(s) => studyRow(s)}</For>
                   </div>
                 </Show>
-                <div class="pane-tools" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${axisX() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
+                <div class="pane-tools" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${plotRight() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
                   <Show when={paneMove(group)}>
                     {(m) => (
                       <button data-tip={m().tip} aria-label={m().tip} onClick={() => m().move()}>
@@ -2425,6 +2456,45 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           <Show when={menu()}>
             {(m) => (
               <div class="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+                <Show when={m().axis}>
+                  {(() => {
+                    const pick = (patch: Partial<ChartPanelState>) => {
+                      patchPanel(id, patch);
+                      setMenu(null);
+                    };
+                    return (
+                      <>
+                        <button
+                          onClick={() => {
+                            send({ t: 'autoScale', id: sid });
+                            setMenu(null);
+                          }}
+                        >
+                          {tl('Reset price scale')}<span class="dim">Alt+R</span>
+                        </button>
+                        <hr />
+                        <button classList={{ cur: autoScale() }} onClick={() => (autoScale() ? setMenu(null) : (send({ t: 'autoScale', id: sid }), setMenu(null)))}>
+                          {tl('Auto')}<span class="dim">{autoScale() ? '✓' : tl('fits the bars')}</span>
+                        </button>
+                        <button classList={{ cur: !!props.panel.invert }} onClick={() => pick({ invert: !props.panel.invert })}>
+                          {tl('Invert scale')}<span class="dim">{props.panel.invert ? '✓ ' : ''}Alt+I</span>
+                        </button>
+                        <hr />
+                        <button onClick={() => pick({ axisLeft: !props.panel.axisLeft || undefined })}>
+                          {props.panel.axisLeft ? tl('Move scale to right') : tl('Move scale to left')}
+                        </button>
+                        <hr />
+                        <button classList={{ cur: !props.panel.log }} onClick={() => pick({ log: false })}>
+                          {tl('Regular')}<span class="dim">{props.panel.log ? '' : '✓'}</span>
+                        </button>
+                        <button classList={{ cur: props.panel.log }} onClick={() => pick({ log: true })}>
+                          {tl('Logarithmic')}<span class="dim">{props.panel.log ? '✓' : ''}</span>
+                        </button>
+                      </>
+                    );
+                  })()}
+                </Show>
+                <Show when={!m().axis}>
                 <Show when={m().tpo}>
                   {(h) => (
                     <>
@@ -2493,7 +2563,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                     setMenu(null);
                   }}
                 >
-                  {tl('Reset chart view')}<span class="dim">{tl('auto-scale')}</span>
+                  {tl('Reset chart view')}<span class="dim">Alt+R</span>
                 </button>
                 <Show when={!autoScale()}>
                   <button
@@ -2531,6 +2601,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                 >
                   {tl('Draw a level')}<span class="dim">{tl('tool')}</span>
                 </button>
+                </Show>
               </div>
             )}
           </Show>

@@ -63,6 +63,23 @@ export const FONT_PX = { name: 'fontPx', value: '11' };
 /** The page's text, as a share of its usual size: every size in the CSS is in rem, so one root size moves them all. */
 export const TEXT_SCALE = { name: 'ui.textScale', value: '1' };
 
+/** What a chart's legend writes, each `0` when the reader turned it off: the bar's
+ *  open, high, low, close, change and volume, the market and timeframe beside the
+ *  symbol, an indicator's settings after its name, and its figures. */
+export const LEGEND = { bar: 'ui.legendBar', inputs: 'ui.legendInputs', values: 'ui.legendValues' } as const;
+
+/** A faint mark behind every chart: `on` is `1` when shown, `at` where (see WATERMARK_PLACES), `text` the reader's own line. */
+export const WATERMARK = { on: 'ui.wm', at: 'ui.wmAt', text: 'ui.wmText' } as const;
+export const WATERMARK_PLACES = [
+  { value: 'mc', label: 'Centre' },
+  { value: 'tc', label: 'Top' },
+  { value: 'bc', label: 'Bottom' },
+  { value: 'tl', label: 'Top left' },
+  { value: 'tr', label: 'Top right' },
+  { value: 'bl', label: 'Bottom left' },
+  { value: 'br', label: 'Bottom right' },
+] as const;
+
 /** Bold text on the page and on the charts: `1`, or left out. */
 export const FONT_BOLD = { name: 'fontBold', value: '0' };
 

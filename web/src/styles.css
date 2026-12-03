@@ -642,6 +642,15 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .favbar .fx { width: 20px; color: var(--dim); }
 .canvasbox { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .canvasbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Behind the legend and the drawings' handles, over the canvas: faint, never in the pointer's way. */
+.watermark { position: absolute; top: 0; left: 0; z-index: 1; display: flex; flex-direction: column; gap: 6px; padding: 36px 28px; pointer-events: none; opacity: .09; color: var(--text); font-weight: 700; white-space: nowrap; overflow: hidden; }
+.watermark .wm-main { display: flex; align-items: center; gap: 12px; font-size: 3.5rem; line-height: 1; }
+.watermark .wm-sub { font-size: 1.25rem; }
+.watermark.at-mc, .watermark.at-tc, .watermark.at-bc { align-items: center; text-align: center; }
+.watermark.at-tr, .watermark.at-br { align-items: flex-end; text-align: right; }
+.watermark.at-mc { justify-content: center; }
+.watermark.at-bc, .watermark.at-bl, .watermark.at-br { justify-content: flex-end; }
+.watermark.at-tl, .watermark.at-tc, .watermark.at-tr { padding-top: 64px; }
 .legend { position: absolute; top: 4px; left: 6px; z-index: 5; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; max-width: calc(100% - 90px); pointer-events: none; font-size: .6875rem; }
 .legend .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 0 3px; }
 .legend .title { font-weight: 700; color: var(--text); }
