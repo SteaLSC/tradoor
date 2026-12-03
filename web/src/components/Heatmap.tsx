@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { send } from '../engine/client';
 import type { HeatHover, HeatIn, HeatLevels, HeatOut } from '../engine/heat-worker';
 import { decimalsOf, formatPrice } from '../lib/format';
-import { colormap, COLORMAPS, css, HEAT_DEFAULTS, heatStep, isLight, lutWords, readHeat, sample, SAMPLE_MS, short, writeHeat, type HeatSettings } from '../lib/heatmap';
+import { colormap, COLORMAPS, css, HEAT_DEFAULTS, heatStep, isLight, ramp as rampOf, readHeat, sample, SAMPLE_MS, short, sideStops, words, writeHeat, type HeatSettings } from '../lib/heatmap';
 import { Icon } from '../lib/icons';
 import { bestAsk, bestBid, holdFlow, releaseFlow } from '../lib/orderflow';
 import { catalog, type Product } from '../lib/api';
@@ -98,12 +98,12 @@ function record(markets: readonly string[]): () => void {
       // The rows' height is set by the first sample and kept, across reloads too: the columns kept from before line up only at the same rows.
       step ||= server ?? rowsOf(markets[0]!, heatStep(mid, lead.tick()));
       const now = Date.now();
-      const { base, sizes, reach } = sample(live.map((f) => f.book), step, mid);
-      post({ t: 'col', market: key, time: now, step, mid, base, sizes, reach }, [sizes.buffer]);
+      const { base, sizes, bid, reach } = sample(live.map((f) => f.book), step, mid);
+      post({ t: 'col', market: key, time: now, step, mid, base, sizes, bid, reach }, [sizes.buffer]);
       // Aggregated, the chart's own market goes on being recorded too: back to it alone, nothing is missing.
       if (flows.length > 1 && live.includes(flows[0]!)) {
         const own = sample([flows[0]!.book], step, mid);
-        post({ t: 'col', market: markets[0]!, time: now, step, mid, base: own.base, sizes: own.sizes }, [own.sizes.buffer]);
+        post({ t: 'col', market: markets[0]!, time: now, step, mid, base: own.base, sizes: own.sizes, bid: own.bid }, [own.sizes.buffer]);
       }
     }, SAMPLE_MS);
     r = {
@@ -274,7 +274,11 @@ export function Heatmap(own: HeatmapProps) {
   const candle = (name: 'bull' | 'bear') => doc.theme[name] ?? CHART_THEME.find((t) => t.name === name)?.value ?? (name === 'bull' ? '#a4c588' : '#d97161');
   /** The book now's colours, bids then asks: the candles' unless chosen. */
   const sides = (): [string, string] => [settings().bidColor || candle('bear'), settings().askColor || candle('bull')];
-  createEffect(() => post({ t: 'set', id, market: tapeKey(markets()), settings: settings(), lut: lutWords(settings().colormap, light()), colors: colors().map(css), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
+  /** Bids' and asks' ramps, for the two sides apart: dark to their colour to near white. */
+  const sideColors = createMemo(() => sides().map((c) => rampOf(sideStops(hex(c)), light())));
+  /** The colormap, then bids' and asks' ramps, 256 each, as the worker takes them. */
+  const lut = () => words([...colors(), ...sideColors()[0]!, ...sideColors()[1]!]);
+  createEffect(() => post({ t: 'set', id, market: tapeKey(markets()), settings: settings(), lut: lut(), colors: colors().map(css), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
   createEffect(() => {
     if (!settings().lens) setCell(null);
   });
@@ -425,6 +429,13 @@ export function Heatmap(own: HeatmapProps) {
                 <span class="num">{Math.round(settings().opacity * 100)}%</span>
               </div>
               <Choice label="Draw" value={settings().show} options={[['heat', 'Heatmap'], ['profile', 'Book now'], ['both', 'Both']] as const} set={(show) => change({ show })} />
+              <Choice
+                label="Book sides"
+                value={settings().sides}
+                options={[['together', 'Together'], ['apart', 'Apart'], ['bids', 'Bids'], ['asks', 'Asks']] as const}
+                set={(sides) => change({ sides })}
+                tip="Together: bids and asks summed in the colormap. Apart: bids and asks in their own colours. Bids or Asks: that side alone"
+              />
               <div class="heat-row" data-tip="The book now's bids and asks: the candles' colours, following the theme, unless chosen here">
                 <span class="dim">Book colours</span>
                 <label class="heat-colour" data-tip="Bids' colour">
@@ -526,9 +537,13 @@ export function Heatmap(own: HeatmapProps) {
                       <span class="dim price">{formatPrice(h().prices[r()]!, digits())}</span>
                       <For each={row}>
                         {(v, i) => {
-                          const s = h().shades[r()]![i()]!;
+                          const shade = h().shades[r()]![i()]!;
+                          // Apart, a bid's colour is from the bids' ramp and an ask's (256 on) from the asks'.
+                          const apart = settings().sides === 'apart';
+                          const s = shade % 256;
+                          const colour = shade < 0 ? undefined : css((apart ? sideColors()[shade >= 256 ? 1 : 0]! : colors())[s]!);
                           return (
-                            <span class="heat-cell" classList={{ mid: r() === mid() && i() === mid(), lit: s > 170 }} style={{ background: s >= 0 ? css(colors()[s]!) : undefined }}>
+                            <span class="heat-cell" classList={{ mid: r() === mid() && i() === mid(), lit: s > 170 }} style={{ background: colour }}>
                               {v > 0 ? unit(v) : '·'}
                             </span>
                           );

@@ -31,7 +31,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_tungstenite::tungstenite::Message;
-use tradoor_codec::heat::{self, Column, ROWS};
+use tradoor_codec::heat::{self, Column, MID, ROWS};
 use tradoor_store::now_ms;
 
 use crate::api::{ApiError, ApiResult, AppState};
@@ -188,11 +188,13 @@ impl Book {
                 sizes[r as usize] += size;
             }
         }
+        // The row the price is in holds the best bid and the best ask: how much of it is bids.
+        let bid: f64 = self.bids.iter().filter(|(p, _)| (**p as f64 / 100.0 / step).floor() as i64 - base == MID as i64).map(|(_, s)| s).sum();
         // Far levels are let go: Binance changes them now and then, and nothing reads them.
         let (lo, hi) = (((mid * (1.0 - REACH)) * 100.0) as i64, ((mid * (1.0 + REACH)) * 100.0) as i64);
         self.bids.retain(|p, _| *p >= lo);
         self.asks.retain(|p, _| *p <= hi);
-        Some(Column { k, base, q: sizes.iter().map(|s| heat::quantize(*s)).collect() })
+        Some(Column { k, base, q: sizes.iter().map(|s| heat::quantize(*s)).collect(), bid: heat::quantize(bid) })
     }
 }
 
@@ -484,6 +486,7 @@ mod tests {
         let c = book.column(7, 25.0).unwrap();
         assert_eq!((c.k, c.base), (7, 2_400 - 128));
         assert!((heat::size_of(c.q[128]) - 8.0).abs() < 0.2, "$60,000 to $60,025: five bid and three ask");
+        assert!((c.sides(128).0 - 5.0).abs() < 0.15, "five of them bids");
         assert!((heat::size_of(c.q[129]) - 40.0).abs() < 1.0);
         // A snapshot newer than every change heard: the next one spans it.
         let mut newer = Book::default();
@@ -502,7 +505,7 @@ mod tests {
             pool: deadpool_postgres::Config { url: Some("postgres://nobody@127.0.0.1:1/none".into()), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap(),
             open: Mutex::new(HashMap::new()),
         };
-        let column = |k: i64, size: f64| Column { k, base: 2_272, q: vec![heat::quantize(size); ROWS] };
+        let column = |k: i64, size: f64| Column { k, base: 2_272, q: vec![heat::quantize(size); ROWS], bid: 0 };
         // A block of the fine columns is 200 of them; the next one starts another.
         let first = FINE.block * 1_000;
         for k in first..first + FINE.block {

@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::time::sleep;
-use tradoor_codec::heat::{self, Column, ROWS};
+use tradoor_codec::heat::{self, Column, MID, ROWS};
 use tradoor_core::time::{days_from_civil, iso_date, DAY};
 use tradoor_store::now_ms;
 
@@ -163,6 +163,8 @@ fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>, step: f64) -> Option<Column>
     }
     let base = (mid / step).floor() as i64 - (ROWS / 2) as i64;
     let mut sizes = [0f64; ROWS];
+    // The row the price is in: how much of it the bid bands put there.
+    let mut bid = 0.0;
     for side in [1.0, -1.0] {
         let mut inner = (0.0, 0.0);
         for edge in EDGES {
@@ -178,12 +180,15 @@ fn column(k: i64, snap: &BTreeMap<i32, (f64, f64)>, step: f64) -> Option<Column>
                 let overlap = row_hi.min(hi) - row_lo.max(lo);
                 if overlap > 0.0 {
                     *size += per_dollar * overlap;
+                    if side < 0.0 && r == MID {
+                        bid += per_dollar * overlap;
+                    }
                 }
             }
             inner = (edge, depth);
         }
     }
-    Some(Column { k, base, q: sizes.iter().map(|s| heat::quantize(*s)).collect() })
+    Some(Column { k, base, q: sizes.iter().map(|s| heat::quantize(*s)).collect(), bid: heat::quantize(bid) })
 }
 
 /// A day's columns into the minute blocks they fall in.

@@ -22,9 +22,10 @@ const TIME_AXIS = 22;
 
 export type HeatIn =
   | { t: 'chart'; id: string; canvas: OffscreenCanvas; port: MessagePort }
+  /** `lut`: the colormap, then bids' and asks' ramps, 256 colours each. */
   | { t: 'set'; id: string; market: string; settings: HeatSettings; lut: Uint32Array; colors: string[]; sides: [string, string]; bg: string; barMs: number; width: number; height: number; dpr: number }
   | { t: 'drop'; id: string }
-  | { t: 'col'; market: string; time: number; step: number; mid: number; base: number; sizes: Float32Array; reach?: [number, number] }
+  | { t: 'col'; market: string; time: number; step: number; mid: number; base: number; sizes: Float32Array; bid: number; reach?: [number, number] }
   | { t: 'hover'; id: string; x: number; y: number; grid: number }
   | { t: 'keep'; on: boolean; days: number };
 
@@ -35,7 +36,7 @@ export interface HeatHover {
   /** The rows' low prices, highest first, and their height. */
   prices: number[];
   step: number;
-  /** `cells[row][column]`, sizes in the chart's unit, and their colours (-1: none). */
+  /** `cells[row][column]`, sizes in the chart's unit, and their colours (-1: none; bids and asks apart, an ask's 256 on, in the asks' ramp). */
   cells: number[][];
   shades: number[][];
   /** The price when the middle column was taken. */
@@ -65,7 +66,7 @@ interface Heat {
   heat_bytes_at(): number;
   tape_history_in(id: number, len: number, step: number): number;
   tape_free(id: number): void;
-  tape_put(id: number, time: number, step: number, base: number, mid: number): void;
+  tape_put(id: number, time: number, step: number, base: number, mid: number, bid: number): void;
   tape_newest(id: number): number;
   tape_oldest(id: number): number;
   tape_step(id: number): number;
@@ -75,7 +76,7 @@ interface Heat {
   chart_free(id: number): void;
   chart_tape(id: number, tape: number): void;
   chart_colormap(id: number): void;
-  chart_set(id: number, min: number, max: number, gamma: number, usd: number, group: number, sensitivity: number): void;
+  chart_set(id: number, min: number, max: number, gamma: number, usd: number, group: number, sensitivity: number, sides: number): void;
   chart_view(id: number, from: number, room: number, t0: number, tn: number, p0: number, p500: number, p1000: number, w: number, foot: number, barMs: number, extend: number): number;
   chart_live(id: number): number;
   chart_levels(id: number): void;
@@ -96,6 +97,7 @@ let x: Heat | null = null;
 const f64 = (ptr: number, n: number) => new Float64Array(x!.memory.buffer, ptr, n);
 const say = (m: HeatOut) => (self as unknown as Worker).postMessage(m);
 const sensitivity = { high: 0, med: 1, low: 2 } as const;
+const sides = { together: 0, apart: 1, bids: 2, asks: 3 } as const;
 
 /** The widths a chart's columns may be: the first at least a twentieth of its bar. */
 const WIDTHS = [SAMPLE_MS, 15_000, 60_000, 300_000, 900_000, 3_600_000];
@@ -246,10 +248,10 @@ class Chart {
       letGo(was);
     }
     Object.assign(this, { market: m.market, settings: m.settings, bg: m.bg, barMs: m.barMs, width: m.width, height: m.height, dpr: m.dpr });
-    new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256).set(m.lut);
+    new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256 * 3).set(m.lut.subarray(0, 256 * 3));
     x!.chart_colormap(this.id);
     const s = m.settings;
-    x!.chart_set(this.id, s.min, s.max, s.gamma, s.quote ? 1 : 0, s.resolution === 'sd' ? 4 : 1, sensitivity[s.sensitivity]);
+    x!.chart_set(this.id, s.min, s.max, s.gamma, s.quote ? 1 : 0, s.resolution === 'sd' ? 4 : 1, sensitivity[s.sensitivity], sides[s.sides]);
     this.css = m.colors;
     this.sides = m.sides;
     this.draw();
@@ -456,7 +458,7 @@ function handle(m: HeatIn): void {
     const before = x!.tape_newest(fine);
     new Float32Array(x!.memory.buffer, x!.heat_input(), ROWS).set(m.sizes.subarray(0, ROWS));
     // Into every width of it shown: a wider column takes the most at each price.
-    for (const [k, tape] of tapes) if (k.startsWith(`${m.market}|`)) x!.tape_put(tape, m.time, m.step, m.base, m.mid);
+    for (const [k, tape] of tapes) if (k.startsWith(`${m.market}|`)) x!.tape_put(tape, m.time, m.step, m.base, m.mid, m.bid);
     void keep(m.market, fine, Math.floor(m.time / SAMPLE_MS), before);
     if (m.reach) reaches.set(m.market, m.reach);
     else reaches.delete(m.market);
