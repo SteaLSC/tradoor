@@ -462,7 +462,7 @@ enum Drag {
     Press { start: (f32, f32), last_x: f32, last_y: f32, pane: usize, panning: bool, price_pan: bool },
     PriceAxis { pane: usize, last_y: f32 },
     TimeAxis { last_x: f32 },
-    Separator { upper: usize, last_y: f32 },
+    Separator { lower: usize, last_y: f32 },
     /// The footprint table's top edge, held `grab` below or above where it stands.
     Table { grab: f32 },
     Brush { last: (f32, f32) },
@@ -604,6 +604,8 @@ pub struct Chart {
     invert_scale: bool,
     /// The price scale at the left edge: drawn as usual, then the sides swapped.
     axis_left: bool,
+    /// The lower panes' order, top first, as the last weights named them; one not named goes after.
+    pane_order: Vec<Group>,
     /// Stoch RSI in a pane of its own rather than in RSI's.
     pct_apart: bool,
     time: TimeScale,
@@ -712,6 +714,7 @@ impl Chart {
             log_scale: false,
             invert_scale: false,
             axis_left: false,
+            pane_order: Vec::new(),
             pct_apart: false,
             time: TimeScale::new(),
             view_ready: false,
@@ -1649,6 +1652,7 @@ impl Chart {
 
     /// `price:3,pct:1` — pane heights as relative weights.
     pub fn set_pane_weights(&mut self, raw: &str) {
+        let mut order = Vec::new();
         for (key, weight) in raw.split(',').filter_map(|p| p.split_once(':')) {
             let group = match key.trim() {
                 "price" => Group::Price,
@@ -1665,15 +1669,19 @@ impl Chart {
                     None => continue,
                 },
             };
+            order.push(group);
             if let Some(w) = tradoor_core::format::parse_number(weight.trim()) {
-                self.pane_state.entry(group).weight = w.within(0.1, 50.0);
+                self.pane_state.entry(group).weight = if w <= 0.0 { 0.0 } else { w.within(0.1, 50.0) };
             }
+        }
+        if !order.is_empty() {
+            self.pane_order = order;
         }
         self.touch();
     }
 
     pub fn pane_weights(&self) -> String {
-        self.panes.iter().map(|p| format!("{}:{}", p.group.as_str(), tradoor_core::format::fixed(self.weight(p.group), 3))).collect::<Vec<_>>().join(",")
+        self.stacked().iter().map(|(g, _)| format!("{}:{}", g.as_str(), tradoor_core::format::fixed(self.weight(*g), 3))).collect::<Vec<_>>().join(",")
     }
 
     pub fn set_drawings(&mut self, mut shapes: Vec<DrawingShape>) {
@@ -1803,7 +1811,7 @@ impl Chart {
     pub fn show_newest(&mut self) {
         self.span = None;
         self.time.bars = self.total_bars();
-        self.time.right_offset = RIGHT_MARGIN_BARS;
+        self.time.right_offset = self.right_bars();
         self.time.clamp();
         self.view_ready = true;
         self.touch();
@@ -1836,7 +1844,7 @@ impl Chart {
             }
         };
         self.time.bars = self.total_bars();
-        self.time.show_last(bars as f64 + if self.live.is_some() { 1.0 } else { 0.0 }, RIGHT_MARGIN_BARS);
+        self.time.show_last(bars as f64 + if self.live.is_some() { 1.0 } else { 0.0 }, self.right_bars());
         self.view_ready = true;
         let was = self.auto_scale();
         if let Some(state) = self.pane_state.get_mut(&Group::Price) {
@@ -1940,6 +1948,31 @@ impl Chart {
         self.live.filter(|_| i == self.candles.len()).map(|l| Bar { time: l.open_time, open: l.open, high: l.high, low: l.low, close: l.close, volume: l.volume, live: true })
     }
 
+    /// Empty bars right of the last: the reader's (Settings), else two.
+    fn right_bars(&self) -> f64 {
+        self.styles.number("chart", "rightBars", RIGHT_MARGIN_BARS).within(0.0, 500.0)
+    }
+
+    /// The stacked panes, top first, as the screen shows them.
+    /// Each pane's group and top, top first, the overlays after: `panes` holds all but the price pane in screen order.
+    fn stacked(&self) -> Vec<(Group, f32)> {
+        let mut out = Vec::with_capacity(self.panes.len());
+        let at = self.panes.first().map_or(0.0, |p| p.plot.y);
+        for pass in 0..3 {
+            for (i, p) in self.panes.iter().enumerate() {
+                let here = match pass {
+                    0 => i > 0 && !p.over && p.plot.y < at,
+                    1 => i == 0 || (!p.over && p.plot.y >= at),
+                    _ => p.over,
+                };
+                if here {
+                    out.push((p.group, p.plot.y));
+                }
+            }
+        }
+        out
+    }
+
     fn plot_width(&self) -> f32 {
         self.panes.first().map_or((self.width - self.axis_width).max(10.0), |p| p.plot.w)
     }
@@ -1955,6 +1988,17 @@ impl Chart {
             let g = self.pane_group(s);
             if !groups.contains(&g) && !overlays.iter().any(|o| o.0 == g) {
                 groups.push(g);
+            }
+        }
+        // The panes in the reader's order, top first, the price pane among them (first unless named):
+        // an insertion sort, as std's weighs in wasm. Laid out so, then the price pane taken to the
+        // front of `panes`, where the rest of the chart looks for it.
+        let rank = |g: &Group| self.pane_order.iter().position(|o| o == g).unwrap_or(if *g == Group::Price { 0 } else { usize::MAX });
+        for i in 1..groups.len() {
+            let mut j = i;
+            while j > 0 && rank(&groups[j]) < rank(&groups[j - 1]) {
+                groups.swap(j, j - 1);
+                j -= 1;
             }
         }
         for (g, ..) in &overlays {
@@ -1974,12 +2018,20 @@ impl Chart {
 
         let total: f64 = groups.iter().map(|g| self.weight(*g)).sum();
         let mut panes = Vec::with_capacity(groups.len());
+        // The last pane with any weight takes what is left; one weighed at nothing (another maximized) has no height.
+        let last = groups.iter().rposition(|g| self.weight(*g) > 0.0).unwrap_or(0);
         let mut y = 0.0f32;
         for (i, g) in groups.iter().enumerate() {
-            let h = if i + 1 == groups.len() { avail - y } else { ((f64::from(avail) * self.weight(*g) / total) as f32).max(MIN_PANE_HEIGHT) };
+            let w = self.weight(*g);
+            let h = if w <= 0.0 { 0.0 } else if i == last { avail - y } else { ((f64::from(avail) * w / total) as f32).max(MIN_PANE_HEIGHT) };
             let state = self.pane_state[g];
             let mode = if *g == Group::Price && self.log_scale { ScaleMode::Log } else { ScaleMode::Normal };
             let mut margins = state.margins;
+            if *g == Group::Price {
+                // The reader's room above and below the bars, in percent of the pane.
+                let pct = |key, now: f64| self.styles.number("chart", key, now * 100.0).within(0.0, 45.0) / 100.0;
+                margins = (pct("marginTop", margins.0), pct("marginBottom", margins.1));
+            }
             if *g == Group::Price && self.tpo().is_some() {
                 // Profiles are read by their shape: every pixel of height is another row.
                 margins = (margins.0.min(TPO_MARGINS.0), margins.1.min(TPO_MARGINS.1));
@@ -1998,8 +2050,11 @@ impl Chart {
                 }
             }
             let scale = PriceScale { invert: *g == Group::Price && self.invert_scale, ..PriceScale::new(mode, f64::from(y), f64::from(h.max(1.0)), margins) };
-            panes.push(PaneView { group: *g, plot: Rect { x: 0.0, y, w: plot_w, h: h.max(1.0) }, scale, over: false });
+            panes.push(PaneView { group: *g, plot: Rect { x: 0.0, y, w: plot_w, h }, scale, over: false });
             y += h;
+        }
+        if let Some(k) = panes.iter().position(|p| p.group == Group::Price) {
+            panes[..=k].rotate_right(1);
         }
         // Each overlay along the candle pane's foot, after the stacked panes so their order holds.
         // Several stack up from the foot, the first lowest: perpetuals under spot, as two are read.
@@ -2278,11 +2333,11 @@ impl Chart {
     /// candles, or the last few TPO sessions with space for the current one to grow.
     fn opening_bars(&self) -> (f64, f64) {
         if self.footprint_shown && self.tpo().is_none() && self.time.width > 0.0 {
-            return ((self.time.width / footprint::READABLE_SPACING).max(3.0), RIGHT_MARGIN_BARS);
+            return ((self.time.width / footprint::READABLE_SPACING).max(3.0), self.right_bars());
         }
         let n = self.total_bars();
         // A few bars (a young market, a 36M chart) open as candles, not slivers.
-        let (Some(_), Some(profiles)) = (self.tpo(), self.tpo_profiles.as_ref()) else { return (DEFAULT_VISIBLE_BARS.min((n as f64).max(FEW_BARS)), RIGHT_MARGIN_BARS) };
+        let (Some(_), Some(profiles)) = (self.tpo(), self.tpo_profiles.as_ref()) else { return (DEFAULT_VISIBLE_BARS.min((n as f64).max(FEW_BARS)), self.right_bars()) };
         let from = profiles.list.len().saturating_sub(TPO_FALLBACK_SESSIONS);
         let first = profiles.list.get(from).map_or(0, |p| p.first);
         // Room for the current profile to widen, and for its lines to be read.
@@ -2547,6 +2602,22 @@ impl Chart {
                 let prev = i.checked_sub(1).and_then(|j| self.bar(j)).map(|pb| self.shown_time(pb.time));
                 let shown = self.shown_time(b.time);
                 candidates.push((ticks::boundary_weight(prev, shown), x, shown));
+            }
+        }
+        // On past the last bar to the scale, in the timeframe's steps: the axis and the grid run on into the room there.
+        if let Some(last) = self.bar(n.saturating_sub(1)).filter(|_| !tpo) {
+            let (mut t, mut i) = (last.time, n);
+            loop {
+                let x = self.time.x(i as f64) as f32;
+                let next = self.timeframe.end(t);
+                if x >= plot_w || next <= t {
+                    break;
+                }
+                if x >= 0.0 {
+                    let (prev, shown) = (self.shown_time(t), self.shown_time(next));
+                    candidates.push((ticks::boundary_weight(Some(prev), shown), x, shown));
+                }
+                (t, i) = (next, i + 1);
             }
         }
         let time_marks = ticks::pick_time_labels(&candidates, self.char_width * 6.0 + 22.0);
@@ -2929,8 +3000,10 @@ impl Chart {
         // ---- chrome
         f.vline(plot_w, 0.0, avail, 1.0, t.border);
         f.hline(0.0, self.width, avail, 1.0, t.border);
-        for pane in self.panes[1..].iter().filter(|p| !p.over) {
-            f.hline(0.0, self.width, pane.plot.y, 1.0, t.border);
+        // Between panes: the borders' colour unless the reader set one, or none.
+        let sep = self.styles.of("chart", "separator");
+        for pane in self.panes.iter().filter(|p| !p.over && p.plot.y > 0.5 && !sep.off) {
+            f.hline(0.0, self.width, pane.plot.y, sep.width.unwrap_or(1.0), sep.color.unwrap_or(t.border));
         }
 
         // ---- badges: last values, countdown, crosshair price — placed first so
@@ -3679,7 +3752,7 @@ impl Chart {
                 .filter(|_| self.tool.is_none())
                 .and_then(|(k, bar)| tpo::hover(self.tpo_profiles.as_ref()?, &self.tpo_settings, k, self.bar(bar).map(|b| (bar, b.time)))),
             mark: mark_at(pane.plot, self.table_top().unwrap_or(pane.plot.bottom())).filter(|_| self.page_mark).map(|(x, y)| (self.page_x(x), y, self.theme.ribbon_fast, self.theme.bear)),
-            panes: self.panes.iter().skip(1).map(|p| (p.group.as_str(), p.plot.y)).collect(),
+            panes: self.stacked().into_iter().map(|(g, y)| (g.as_str(), y)).collect(),
         }
     }
 
@@ -3758,8 +3831,8 @@ impl Chart {
         if self.panes.is_empty() || x < 0.0 || y < 0.0 || x > self.width || y > self.height {
             return Zone::Outside;
         }
-        if let Some(i) = (1..self.panes.len()).find(|&i| !self.panes[i].over && (y - self.panes[i].plot.y).abs() <= SEPARATOR_GRAB) {
-            return Zone::Separator(i - 1);
+        if let Some(i) = (0..self.panes.len()).find(|&i| !self.panes[i].over && self.panes[i].plot.y > 0.5 && (y - self.panes[i].plot.y).abs() <= SEPARATOR_GRAB) {
+            return Zone::Separator(i);
         }
         let plot_w = self.plot_width();
         if y >= self.time_axis_top() {
@@ -4052,9 +4125,9 @@ impl Chart {
                 self.time.zoom_at(at, (f64::from(last_x - x) * 0.01).exp());
                 self.drag = Drag::TimeAxis { last_x: x };
             }
-            Drag::Separator { upper, last_y } => {
-                self.resize_panes(upper, y - last_y);
-                self.drag = Drag::Separator { upper, last_y: y };
+            Drag::Separator { lower, last_y } => {
+                self.resize_panes(lower, y - last_y);
+                self.drag = Drag::Separator { lower, last_y: y };
             }
             // The crosshair, set above, is all a held finger moves.
             Drag::Table { grab } => {
@@ -4129,7 +4202,7 @@ impl Chart {
         // taking hold of it: on a touch screen the alert waits for a hold.
         let grab_alerts = !self.touch_input;
         self.drag = match self.zone(x, y) {
-            Zone::Separator(i) if free => Drag::Separator { upper: i, last_y: y },
+            Zone::Separator(i) if free => Drag::Separator { lower: i, last_y: y },
             Zone::Plot(0) if free && self.on_table_edge(y) => Drag::Table { grab: y - self.table_top().unwrap_or(y) },
             // An alert's badge on the axis picks the alert, and moves it once
             // picked; the bare axis scales.
@@ -4638,8 +4711,11 @@ impl Chart {
         self.set_manual(pane, |scale| scale.pan(f64::from(dy)));
     }
 
-    fn resize_panes(&mut self, upper: usize, dy: f32) {
-        let (Some(a), Some(b)) = (self.panes.get(upper).copied(), self.panes.get(upper + 1).copied()) else { return };
+    /// The line over pane `lower` moved: it and the pane above it, on screen, trade height.
+    fn resize_panes(&mut self, lower: usize, dy: f32) {
+        let Some(b) = self.panes.get(lower).copied() else { return };
+        let Some(upper) = self.panes.iter().position(|p| !p.over && (p.plot.bottom() - b.plot.y).abs() < 0.5) else { return };
+        let a = self.panes[upper];
         let (ha, hb) = (a.plot.h + dy, b.plot.h - dy);
         if ha < MIN_PANE_HEIGHT || hb < MIN_PANE_HEIGHT {
             return;
@@ -4650,8 +4726,8 @@ impl Chart {
             self.pane_state.entry(group).weight = f64::from(h) / avail * total;
         }
         self.panes[upper].plot.h = ha;
-        self.panes[upper + 1].plot.y += dy;
-        self.panes[upper + 1].plot.h = hb;
+        self.panes[lower].plot.y += dy;
+        self.panes[lower].plot.h = hb;
         self.touch();
     }
 }
@@ -6908,12 +6984,44 @@ mod tests {
         let meta = c.studies_meta();
         assert_eq!(meta.iter().map(|m| m.group).collect::<Vec<_>>(), ["pct", "stoch"], "the page lists each in its own pane");
         let panes = c.legend().panes;
-        assert_eq!(panes.iter().map(|p| p.0).collect::<Vec<_>>(), ["pct", "stoch"]);
-        assert!(panes[0].1 < panes[1].1, "each pane's top, in order down the chart");
+        assert_eq!(panes.iter().map(|p| p.0).collect::<Vec<_>>(), ["price", "pct", "stoch"]);
+        assert!(panes[1].1 < panes[2].1, "each pane's top, in order down the chart");
         assert_eq!(c.pane_extent(Group::Stoch, 0, 10), (0.0, 100.0), "on the same scale as RSI's");
         c.set_pct_apart(false);
         c.render(1_800_000_000_000);
         assert_eq!(c.panes.len(), 2);
+    }
+
+    #[test]
+    fn a_pane_can_stand_above_the_price_pane_and_its_line_still_drags() {
+        let mut c = chart();
+        c.set_studies("rsi:14");
+        c.set_pane_weights("pct:1,price:3");
+        c.render(1_800_000_000_000);
+        assert_eq!(c.panes[0].group, Group::Price, "the price pane stays first in the list");
+        assert_eq!(c.panes[1].plot.y, 0.0, "RSI on top");
+        assert_eq!(c.panes[0].plot.y, c.panes[1].plot.bottom());
+        assert_eq!(c.legend().panes.iter().map(|p| p.0).collect::<Vec<_>>(), ["pct", "price"]);
+        assert!(c.pane_weights().starts_with("pct:"), "saved in the screen's order");
+        let (y, before) = (c.panes[0].plot.y, c.panes[1].plot.h);
+        c.pointer_down(300.0, y, 0);
+        c.pointer_move(300.0, y + 30.0);
+        c.pointer_up(300.0, y + 30.0);
+        c.render(1_800_000_000_000);
+        assert!((c.panes[1].plot.h - (before + 30.0)).abs() < 2.0, "RSI grew down into the price pane");
+    }
+
+    #[test]
+    fn a_pane_weighed_at_nothing_has_no_height_and_another_fills_the_chart() {
+        let mut c = chart();
+        c.set_studies("rsi:14");
+        c.set_pane_weights("price:0,pct:50");
+        c.render(1_800_000_000_000);
+        assert_eq!(c.panes[0].plot.h, 0.0, "the price pane folded away");
+        assert_eq!(c.panes[1].plot.h, c.time_axis_top(), "RSI the whole chart");
+        c.set_pane_weights("price:3,pct:1");
+        c.render(1_800_000_000_000);
+        assert!(c.panes[0].plot.h > c.panes[1].plot.h, "back as it was");
     }
 
     #[test]

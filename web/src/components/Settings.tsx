@@ -5,7 +5,8 @@ import { OWNER_PATTERN, ownerId, session, switchOwner } from '../lib/owner';
 import { ALL_EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { Icon, type IconName } from '../lib/icons';
 import { deviceZone, LOCAL_ZONE, offsetLabel, offsetMinutes, TIME_ZONE_KEY, timeZone } from '../lib/timezone';
-import { CANDLE_PARTS, CHART_THEME, FONT_BOLD, FONT_PX, LEGEND, TEXT_SCALE, UI_THEME, WATERMARK, WATERMARK_PLACES } from '../lib/theme';
+import { CANDLE_PARTS, CHART_THEME, FONT_BOLD, FONT_PX, LEGEND, TEXT_SCALE, UI_THEME, WATERMARK } from '../lib/theme';
+import { WATERMARK_PARTS, WATERMARK_PLACES } from './Watermark';
 import { THEMES, themeOf, withTheme, type ThemePreset } from '../lib/themes';
 import { LayoutsMenu } from './LayoutsMenu';
 import { formatDateTime } from '../lib/timezone';
@@ -795,6 +796,11 @@ function LegendCard() {
 /** A faint mark behind every chart: the market, its exchange and timeframe, and a line of the reader's own. */
 function WatermarkCard() {
   const on = () => doc.theme[WATERMARK.on] === '1';
+  const parts = () => splitParts(doc.theme[WATERMARK.parts] ?? WATERMARK_PARTS.map((p) => p.value).join(','));
+  const setPart = (part: string, keep: boolean) => {
+    const next = WATERMARK_PARTS.map((p) => p.value).filter((p) => (p === part ? keep : parts().includes(p)));
+    setThemeValue(WATERMARK.parts, next.length === WATERMARK_PARTS.length ? null : next.join(',') || 'none');
+  };
   return (
     <>
       <h3 class="set-sub">{tl('Chart watermark')}</h3>
@@ -805,6 +811,18 @@ function WatermarkCard() {
             <input type="checkbox" checked={on()} onChange={(e) => setThemeValue(WATERMARK.on, e.currentTarget.checked ? '1' : null)} />
             <span>{on() ? tl('On every chart') : tl('Off')}</span>
           </label>
+        </Row>
+        <Row label="What it shows" tip="The ticker alone, your text alone, or any of them together">
+          <div class="set-checks">
+            <For each={WATERMARK_PARTS}>
+              {(p) => (
+                <label class="set-check">
+                  <input type="checkbox" disabled={!on()} checked={parts().includes(p.value)} onChange={(e) => setPart(p.value, e.currentTarget.checked)} />
+                  <span>{tl(p.label)}</span>
+                </label>
+              )}
+            </For>
+          </div>
         </Row>
         <Row label="Position">
           <select class="box wide" disabled={!on()} onChange={(e) => setThemeValue(WATERMARK.at, e.currentTarget.value === 'mc' ? null : e.currentTarget.value)}>
@@ -819,6 +837,65 @@ function WatermarkCard() {
         </Row>
         <Row label="Your text" tip="A line under the timeframe: your name, a channel, a note. Up to 40 letters">
           <input class="box wide" disabled={!on()} maxLength={40} placeholder={tl('Optional')} value={doc.theme[WATERMARK.text] ?? ''} onChange={(e) => setThemeValue(WATERMARK.text, e.currentTarget.value.trim() || null)} />
+        </Row>
+        <Row label="Colour and opacity" tip="The page's text colour unless you pick one; how strongly it shows over the chart">
+          <div class="set-inline">
+            <input type="color" disabled={!on()} value={doc.theme[WATERMARK.color] ?? '#dfe6e0'} onInput={(e) => setThemeValue(WATERMARK.color, e.currentTarget.value)} />
+            <input type="range" disabled={!on()} min={2} max={60} value={doc.theme[WATERMARK.alpha] ?? '9'} onInput={(e) => setThemeValue(WATERMARK.alpha, e.currentTarget.value === '9' ? null : e.currentTarget.value)} />
+            <span class="num dim">{doc.theme[WATERMARK.alpha] ?? '9'}%</span>
+          </div>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+const splitParts = (raw: string) => raw.split(',').filter(Boolean);
+
+/** A number kept in the theme, empty for the engine's own. */
+function NumberRow(props: { label: string; tip: string; name: string; fallback: number; min: number; max: number; unit: string }) {
+  return (
+    <Row label={props.label} tip={props.tip}>
+      <div class="set-inline">
+        <input
+          class="box num"
+          type="number"
+          min={props.min}
+          max={props.max}
+          value={doc.theme[props.name] ?? props.fallback}
+          onChange={(e) => {
+            const v = Number(e.currentTarget.value);
+            setThemeValue(props.name, Number.isFinite(v) && v >= props.min && v <= props.max && v !== props.fallback ? String(v) : null);
+          }}
+        />
+        <span class="dim">{tl(props.unit)}</span>
+      </div>
+    </Row>
+  );
+}
+
+/** The charts' room around the bars, the lines between panes, and the crosshair. */
+function ChartCard() {
+  const sepOff = () => doc.theme.separatorOff === '1';
+  return (
+    <>
+      <h3 class="set-sub">{tl('Chart')}</h3>
+      <p class="lead">{tl('Room around the bars on every chart, the lines between its panes, and the crosshair.')}</p>
+      <div class="set-card">
+        <NumberRow label="Top margin" tip="Empty room above the highest bar on screen" name="marginTop" fallback={20} min={0} max={45} unit="%" />
+        <NumberRow label="Bottom margin" tip="Empty room under the lowest bar on screen" name="marginBottom" fallback={10} min={0} max={45} unit="%" />
+        <NumberRow label="Right margin" tip="Empty bars right of the last one, where the chart opens or resets" name="rightBars" fallback={2} min={0} max={200} unit="bars" />
+        <Row label="Pane separators" tip="The line between the price pane and each pane under it">
+          <div class="set-inline">
+            <label class="set-check">
+              <input type="checkbox" checked={!sepOff()} onChange={(e) => setThemeValue('separatorOff', e.currentTarget.checked ? null : '1')} />
+              <span>{sepOff() ? tl('None') : tl('Shown')}</span>
+            </label>
+            <input type="color" disabled={sepOff()} value={doc.theme.separator ?? doc.theme.border ?? '#232823'} onInput={(e) => setThemeValue('separator', e.currentTarget.value)} />
+          </div>
+        </Row>
+        <Row label="Crosshair" tip="The crosshair's lines; the theme's colour unless you pick one">
+          <input type="color" value={doc.theme.crosshair ?? '#7c847d'} onInput={(e) => setThemeValue('crosshair', e.currentTarget.value)} />
         </Row>
       </div>
     </>
@@ -891,6 +968,7 @@ function GeneralSection() {
         </Row>
       </div>
       <TextCard />
+      <ChartCard />
       <LegendCard />
       <WatermarkCard />
       <BrowserFootprints />

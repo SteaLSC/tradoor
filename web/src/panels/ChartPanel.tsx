@@ -30,13 +30,17 @@ import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readPref, writePref } from '../lib/prefs';
 import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
-import { ExchangeLogo, exchangeOfVenue, VenueTag } from '../lib/exchanges';
+/** Loaded once a watermark is turned on: most charts never need it. */
+const Watermark = lazy(() => import('../components/Watermark'));
+/** The price scale's right-click menu, loaded the first time it is opened. */
+const ScaleMenu = lazy(() => import('../components/ScaleMenu'));
+import { VenueTag } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
 import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { dropOwner, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
 import { serializeTpo, tpoValue, withTpoValue } from '../lib/tpo-settings';
-import { isRatio, parseMarket, symbolOf, venueLabel } from '../lib/markets';
+import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs, tfName } from '../lib/timeframes';
@@ -1033,7 +1037,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   };
   const tpoSet = (key: string, value: string) => patchPanel(id, { tpoSettings: withTpoValue(props.panel.tpoSettings, key, value) });
   const tpoOn = (key: string) => tpoValue(props.panel.tpoSettings, key) === '1';
-  createEffect(() => send({ t: 'paneWeights', id: sid, value: props.panel.paneWeights }));
+  createEffect(() => send({ t: 'paneWeights', id: sid, value: paneWeightsSent() }));
   createEffect(() => send({ t: 'pctApart', id: sid, value: props.panel.pctApart === true }));
   createEffect(() => send({ t: 'footprintShown', id: sid, value: footprintOn() }));
   // The mode and what else a column carries, as the engine reads them.
@@ -1542,7 +1546,8 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
         setTool('');
         break;
       case 'paneWeights':
-        patchPanel(id, { paneWeights: e.value });
+        // A separator dragged: what it shows now is the layout, folded panes and all.
+        patchPanel(id, { paneWeights: e.value, paneShut: undefined, paneMax: undefined });
         break;
       case 'footprintTable':
         patchPanel(id, { footprintStatsRow: e.value });
@@ -1631,9 +1636,17 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
   const paneTops = createMemo(() => new Map((legend()?.panes ?? []).map((p) => [p.group, Math.round(p.top)] as const)), new Map<string, number>(), {
     equals: (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v),
   });
-  const paneGroups = createMemo(() => [...paneTops().keys()], [], { equals: (a, b) => a.join() === b.join() });
+  /** Every pane down the chart, the price pane among them where the reader put it. */
+  const paneStack = createMemo(() => [...paneTops().keys()], [], { equals: (a, b) => a.join() === b.join() });
+  /** The panes besides the price pane, each with its own legend and buttons. */
+  const paneGroups = createMemo(() => paneStack().filter((g) => g !== 'price'), [], { equals: (a, b) => a.join() === b.join() });
+  const priceTop = () => paneTops().get('price') ?? 0;
+  /** Where the price pane ends: the next pane's top, or the time axis. */
+  const priceBottom = () => Math.min(...[...paneTops().values()].filter((t) => t > priceTop() + 1), (box?.clientHeight ?? 0) - 26);
+  /** A pane shown at all: with one maximized, the others have no height, nor legends or buttons. */
+  const paneShown = (group: string) => !props.panel.paneMax || props.panel.paneMax === group || !paneStack().includes(props.panel.paneMax);
   /** The studies listed under the symbol: the price pane's, and those whose pane is not drawn. A pane's own are listed at its top. */
-  const topStudies = () => studies().filter((s) => !paneTops().has(s.group));
+  const topStudies = () => studies().filter((s) => s.group === 'price' || !paneTops().has(s.group));
   const paneStudies = (group: string) => studies().filter((s) => s.group === group);
   /** RSI and Stoch RSI both shown: only then do they share a pane, or part. */
   const kindShown = (kind: string) => studies().some((s) => !s.hidden && s.id.split(':')[0] === kind);
@@ -1646,6 +1659,37 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
     return undefined;
   };
   const removePane = (group: string) => batch(() => paneStudies(group).forEach((s) => removeStudy(s.id)));
+
+  /** Each pane's share of the height as saved, in order down the chart: the engine's own defaults where none is. */
+  const savedWeights = () => {
+    const saved = new Map(splitList(props.panel.paneWeights).map((p) => p.split(':') as [string, string]));
+    return (paneStack().length ? paneStack() : ['price']).map((g) => [g, Number(saved.get(g)) || (g === 'price' ? 3 : 1)] as const);
+  };
+  const shut = () => splitList(props.panel.paneShut ?? '');
+  /** What the engine is sent: every pane in order, a folded one as small as a pane goes, a maximized one alone. */
+  const paneWeightsSent = () => {
+    const max = props.panel.paneMax;
+    if (!max && !props.panel.paneShut) return props.panel.paneWeights;
+    return savedWeights()
+      .map(([g, w]) => `${g}:${max ? (g === max ? 50 : 0) : shut().includes(g) ? 0.1 : w}`)
+      .join(',');
+  };
+  /** A pane up or down past the next, the price pane's too. */
+  const movePane = (group: string, step: number) => {
+    const order = [...paneStack()];
+    const at = order.indexOf(group);
+    const to = at + step;
+    if (at < 0 || to < 0 || to >= order.length) return;
+    [order[at], order[to]] = [order[to]!, order[at]!];
+    const weight = new Map(savedWeights());
+    patchPanel(id, { paneWeights: order.map((g) => `${g}:${weight.get(g) ?? 1}`).join(',') });
+  };
+  const toggleShut = (group: string) => {
+    const now = shut();
+    const next = now.includes(group) ? now.filter((g) => g !== group) : [...now, group];
+    patchPanel(id, { paneShut: next.join(',') || undefined, paneMax: undefined });
+  };
+  const toggleMax = (group: string) => patchPanel(id, { paneMax: props.panel.paneMax === group ? undefined : group, paneShut: undefined });
 
   /** What the legend holds under its arrow: every row, the lower panes' too, as one handle folds them all. */
   const folded = () => layers().length + studies().length;
@@ -2330,21 +2374,10 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             )}
           </Show>
           {/* Faint, behind the bars' meaning: the market, its exchange and timeframe, and the reader's own line (Settings → General). */}
-          <Show when={doc.theme[WATERMARK.on] === '1' && axisX() > 0}>
-            <div class={`watermark at-${doc.theme[WATERMARK.at] ?? 'mc'}`} style={{ left: `${plotLeft()}px`, width: `${axisX()}px`, height: `${Math.min(...(legend()?.panes ?? []).map((p) => p.top), box.clientHeight - 26)}px` }}>
-              <div class="wm-main">
-                <Show when={!isRatio(market())}>
-                  <ExchangeLogo exchange={exchangeOfVenue(parseMarket(market())?.venue ?? '')} size={44} />
-                </Show>
-                {symbolOf(market())}
-              </div>
-              <div class="wm-sub">
-                {tfLabel(timeframe())} · {venueLabel(market())}
-              </div>
-              <Show when={doc.theme[WATERMARK.text]}>{(text) => <div class="wm-sub">{text()}</div>}</Show>
-            </div>
+          <Show when={doc.theme[WATERMARK.on] === '1' && axisX() > 0 && paneShown('price')}>
+            <Watermark market={market()} timeframe={timeframe()} left={plotLeft()} width={axisX()} top={priceTop()} height={priceBottom() - priceTop()} />
           </Show>
-          <div class="legend" style={plotLeft() ? { left: `${plotLeft() + 6}px` } : undefined}>
+          <div class="legend" style={{ left: plotLeft() ? `${plotLeft() + 6}px` : undefined, top: priceTop() ? `${priceTop() + 4}px` : undefined, display: paneShown('price') ? undefined : 'none' }}>
             <div class="line">
               <span class="title">{symbolOf(market())}</span>
               <span class="dim where">
@@ -2406,7 +2439,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
           </div>
           {/* A pane's own studies at its own top, as TradingView lists them; the one handle above folds them with the rest.
               Its buttons at its top right, by the price axis. */}
-          <For each={paneGroups()}>
+          <For each={paneGroups().filter(paneShown)}>
             {(group) => (
               <>
                 <Show when={!props.panel.legendShut}>
@@ -2422,8 +2455,24 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
                       </button>
                     )}
                   </Show>
+                  <Show when={paneStack().indexOf(group) > 0}>
+                    <button data-tip="Move pane up" aria-label={tl('Move pane up')} onClick={() => movePane(group, -1)}>
+                      <Icon name="up" size={15} />
+                    </button>
+                  </Show>
+                  <Show when={paneStack().indexOf(group) < paneStack().length - 1}>
+                    <button data-tip="Move pane down" aria-label={tl('Move pane down')} onClick={() => movePane(group, 1)}>
+                      <Icon name="down" size={15} />
+                    </button>
+                  </Show>
                   <button data-tip="Remove this pane's indicators" aria-label={tl('Remove this pane\'s indicators')} onClick={() => removePane(group)}>
                     <Icon name="trash" size={15} />
+                  </button>
+                  <button classList={{ on: shut().includes(group) }} data-tip={shut().includes(group) ? 'Open pane' : 'Collapse pane'} aria-label={tl(shut().includes(group) ? 'Open pane' : 'Collapse pane')} onClick={() => toggleShut(group)}>
+                    <Icon name="minimize" size={15} />
+                  </button>
+                  <button classList={{ on: props.panel.paneMax === group }} data-tip={props.panel.paneMax === group ? 'Restore panes' : 'Maximize pane'} aria-label={tl(props.panel.paneMax === group ? 'Restore panes' : 'Maximize pane')} onClick={() => toggleMax(group)}>
+                    <Icon name="maximize" size={15} />
                   </button>
                 </div>
               </>
@@ -2457,42 +2506,13 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
             {(m) => (
               <div class="menu" style={{ left: `${m().x}px`, top: `${m().y}px` }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
                 <Show when={m().axis}>
-                  {(() => {
-                    const pick = (patch: Partial<ChartPanelState>) => {
-                      patchPanel(id, patch);
-                      setMenu(null);
-                    };
-                    return (
-                      <>
-                        <button
-                          onClick={() => {
-                            send({ t: 'autoScale', id: sid });
-                            setMenu(null);
-                          }}
-                        >
-                          {tl('Reset price scale')}<span class="dim">Alt+R</span>
-                        </button>
-                        <hr />
-                        <button classList={{ cur: autoScale() }} onClick={() => (autoScale() ? setMenu(null) : (send({ t: 'autoScale', id: sid }), setMenu(null)))}>
-                          {tl('Auto')}<span class="dim">{autoScale() ? '✓' : tl('fits the bars')}</span>
-                        </button>
-                        <button classList={{ cur: !!props.panel.invert }} onClick={() => pick({ invert: !props.panel.invert })}>
-                          {tl('Invert scale')}<span class="dim">{props.panel.invert ? '✓ ' : ''}Alt+I</span>
-                        </button>
-                        <hr />
-                        <button onClick={() => pick({ axisLeft: !props.panel.axisLeft || undefined })}>
-                          {props.panel.axisLeft ? tl('Move scale to right') : tl('Move scale to left')}
-                        </button>
-                        <hr />
-                        <button classList={{ cur: !props.panel.log }} onClick={() => pick({ log: false })}>
-                          {tl('Regular')}<span class="dim">{props.panel.log ? '' : '✓'}</span>
-                        </button>
-                        <button classList={{ cur: props.panel.log }} onClick={() => pick({ log: true })}>
-                          {tl('Logarithmic')}<span class="dim">{props.panel.log ? '✓' : ''}</span>
-                        </button>
-                      </>
-                    );
-                  })()}
+                  <ScaleMenu
+                    panel={props.panel}
+                    auto={autoScale()}
+                    autoScale={() => send({ t: 'autoScale', id: sid })}
+                    pick={(patch) => patchPanel(id, patch)}
+                    close={() => setMenu(null)}
+                  />
                 </Show>
                 <Show when={!m().axis}>
                 <Show when={m().tpo}>

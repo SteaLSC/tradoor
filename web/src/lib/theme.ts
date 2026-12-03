@@ -53,6 +53,10 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
   // The grid: off unless `grid` is 1, in `gridColor` or the grid and borders' own;
   // both ways, or (`gridAxes`) only the level lines (1) or only the upright ones (2).
   if (theme.grid === '1') out.push(`chart/grid=${theme.gridColor ?? ''},1`, `chart/gridAxes=${theme.gridAxes ?? 0}`);
+  // The price pane's room above and below the bars (%), the empty bars right of the last, and the lines between panes.
+  for (const key of ['marginTop', 'marginBottom', 'rightBars']) if (theme[key]) out.push(`chart/${key}=${theme[key]}`);
+  if (theme.separatorOff === '1') out.push('chart/separator=,1,1');
+  else if (theme.separator) out.push(`chart/separator=${theme.separator},1`);
   // The background fading from its own colour at the top to `gradientColor` at the foot (Settings sets one with the switch).
   if (theme.gradient === '1') out.push(`chart/gradient=${theme.gradientColor},1`);
   return out.join(';');
@@ -69,16 +73,7 @@ export const TEXT_SCALE = { name: 'ui.textScale', value: '1' };
 export const LEGEND = { bar: 'ui.legendBar', inputs: 'ui.legendInputs', values: 'ui.legendValues' } as const;
 
 /** A faint mark behind every chart: `on` is `1` when shown, `at` where (see WATERMARK_PLACES), `text` the reader's own line. */
-export const WATERMARK = { on: 'ui.wm', at: 'ui.wmAt', text: 'ui.wmText' } as const;
-export const WATERMARK_PLACES = [
-  { value: 'mc', label: 'Centre' },
-  { value: 'tc', label: 'Top' },
-  { value: 'bc', label: 'Bottom' },
-  { value: 'tl', label: 'Top left' },
-  { value: 'tr', label: 'Top right' },
-  { value: 'bl', label: 'Bottom left' },
-  { value: 'br', label: 'Bottom right' },
-] as const;
+export const WATERMARK = { on: 'ui.wm', at: 'ui.wmAt', text: 'ui.wmText', parts: 'ui.wmParts', color: 'ui.wmColor', alpha: 'ui.wmAlpha' } as const;
 
 /** Bold text on the page and on the charts: `1`, or left out. */
 export const FONT_BOLD = { name: 'fontBold', value: '0' };

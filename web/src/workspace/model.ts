@@ -118,6 +118,10 @@ export interface ChartPanelState extends PanelBase {
   legendShut: boolean;
   /** Stoch RSI in a pane of its own rather than in RSI's. */
   pctApart?: boolean;
+  /** Lower panes folded to their legend's height, by group: `oi,cvd`. */
+  paneShut?: string;
+  /** The one pane over the others, which fold to their legends. */
+  paneMax?: string;
   /** A line through the closes in place of the candles. */
   line?: boolean;
   /** The order book heatmap under the candles, and its settings, `key=value;…` (lib/heatmap). */
@@ -436,6 +440,8 @@ function readPanel(id: string, raw: unknown): Panel | null {
     p.axisLeft = raw.axisLeft === true || undefined;
     p.legendShut = raw.legendShut === true;
     p.pctApart = raw.pctApart === true;
+    p.paneShut = typeof raw.paneShut === 'string' && raw.paneShut.length < 200 ? raw.paneShut : undefined;
+    p.paneMax = typeof raw.paneMax === 'string' && raw.paneMax.length < 40 ? raw.paneMax : undefined;
     p.line = raw.line === true;
     p.heat = raw.heat === true;
     // Every setting and every exchange of Aggregate: some 300 characters, with room.
