@@ -896,13 +896,13 @@ pub async fn minutes(State(state): State<AppState>, headers: HeaderMap, Query(q)
     let threshold = watch.map_or_else(|| flow.default_threshold(&q.market), |r| r.get::<_, f64>(0));
     let rows = client
         .query(
-            "SELECT minute, buy_usd - sell_usd AS delta, price FROM flow_minute
+            "SELECT minute, buy_usd - sell_usd AS delta, price, buy_usd, sell_usd FROM flow_minute
              WHERE market = $1 AND minute >= $2 AND abs(buy_usd - sell_usd) >= $3 AND price > 0
              ORDER BY minute",
             &[&q.market, &(now_ms() - KEPT_MS), &threshold],
         )
         .await?;
-    let minutes: Vec<Value> = rows.iter().map(|r| json!({ "at": r.get::<_, i64>(0), "deltaUsd": r.get::<_, f64>(1), "price": r.get::<_, f64>(2) })).collect();
+    let minutes: Vec<Value> = rows.iter().map(|r| json!({ "at": r.get::<_, i64>(0), "deltaUsd": r.get::<_, f64>(1), "price": r.get::<_, f64>(2), "buyUsd": r.get::<_, f64>(3), "sellUsd": r.get::<_, f64>(4) })).collect();
     Ok(Json(json!({ "market": q.market, "thresholdUsd": threshold, "minutes": minutes })))
 }
 

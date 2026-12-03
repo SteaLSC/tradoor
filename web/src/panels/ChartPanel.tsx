@@ -70,6 +70,8 @@ const DrawingToolbar = lazy(() => import('../components/DrawingToolbar').then((m
 const LayersPanel = lazy(() => import('../components/LayersPanel').then((m) => ({ default: m.LayersPanel })));
 const DrawingSheet = lazy(() => import('../components/DrawingSheet').then((m) => ({ default: m.DrawingSheet })));
 const TimeframeMenu = lazy(() => import('../components/TimeframeMenu').then((m) => ({ default: m.TimeframeMenu })));
+/** The card over a flow mark: loaded the first time one is hovered. */
+const FlowLens = lazy(() => import('../components/FlowLens'));
 const FootprintLens = lazy(() => import('../components/FootprintLens').then((m) => ({ default: m.FootprintLens })));
 const Heatmap = lazy(() => import('../components/Heatmap').then((m) => ({ default: m.Heatmap })));
 const StrategyTester = lazy(() => import('../components/StrategyTester').then((m) => ({ default: m.StrategyTester })));
@@ -2305,19 +2307,7 @@ export function ChartPanel(props: { panel: ChartPanelState; training?: TrainingC
               </div>
             )}
           </Show>
-          <Show when={hoveredFlow()}>
-            {(h) => (
-              <div class="flow-label" classList={{ bull: h().mark.deltaUsd > 0, bear: h().mark.deltaUsd < 0 }} style={{ left: `${h().x + 12}px`, top: `${h().y - 30}px` }}>
-                <span class="dim">{tl('Flow')}</span>
-                <b>
-                  {h().mark.deltaUsd > 0 ? '+' : '-'}${formatTurnover(Math.abs(h().mark.deltaUsd))}
-                </b>
-                <span class="dim">{h().mark.deltaUsd > 0 ? tl('net bought in a minute') : tl('net sold in a minute')}</span>
-                <span>{formatClock(h().mark.at)}</span>
-                <span class="dim">{formatPrice(h().mark.price, digitsFor(market(), h().mark.price))}</span>
-              </div>
-            )}
-          </Show>
+          <Show when={hoveredFlow()}>{(h) => <FlowLens mark={h().mark} x={h().x} y={h().y} box={box} market={market()} />}</Show>
           <Show when={!props.training && hoveredEntry()}>
             {(h) => (
               <LiveEntry

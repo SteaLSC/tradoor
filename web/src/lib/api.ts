@@ -237,6 +237,9 @@ export interface FlowMinute {
   at: number;
   deltaUsd: number;
   price: number;
+  /** What was bought and sold in the minute, in dollars: left out by a server from before. */
+  buyUsd?: number;
+  sellUsd?: number;
 }
 
 /** A coin whose flow the server follows. */
