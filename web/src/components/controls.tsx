@@ -1,6 +1,6 @@
 /** The page's small controls, one look each, in one file so they share a chunk:
  * NumField, Tabs, Segmented, Switch. */
-import { createEffect, For, type JSX } from 'solid-js';
+import { createEffect, For, mergeProps, type JSX } from 'solid-js';
 import { tl } from '../lib/i18n';
 
 /**
@@ -66,7 +66,8 @@ export const Tabs = <T extends string>(props: Props<T>) => Row(props);
 
 /** The one segmented control: picks a value, the chosen one filled with the
  * theme's accent (`.seg` and `.tb` in styles.css). */
-export const Segmented = <T extends string | number | boolean>(props: Props<T>) => Row({ ...props, seg: true });
+// mergeProps, not a spread: a spread reads `value` once, and the chosen button never moves.
+export const Segmented = <T extends string | number | boolean>(props: Props<T>) => Row(mergeProps(props, { seg: true }));
 
 /** The one on/off switch. Its look is `.switch` in styles.css; a row that is
  * itself the button shows a bare `<span class="switch">` instead. */
