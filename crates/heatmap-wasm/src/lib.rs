@@ -231,10 +231,9 @@ pub fn levels(cells: &mut [f64], sensitivity: u8) -> (f64, f64) {
         return (0.0, 0.0);
     }
     let floor = [0.55, 0.75, 0.9][usize::from(sensitivity.min(2))];
-    let mut at = |q: f64| {
-        let i = ((q * cells.len() as f64) as usize).min(cells.len() - 1);
-        *cells.select_nth_unstable_by(i, f64::total_cmp).1
-    };
+    // tradoor_core's sort, not the standard library's: that weighs some 5 kB of wasm.
+    tradoor_core::sort::heap_sort_by(cells, |a, b| a < b);
+    let at = |q: f64| cells[((q * cells.len() as f64) as usize).min(cells.len() - 1)];
     let lo = at(floor);
     let hi = at(0.995).max(lo * 1.5);
     (lo, hi)

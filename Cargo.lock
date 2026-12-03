@@ -2682,6 +2682,7 @@ name = "tradoor-heatmap-wasm"
 version = "0.10.8"
 dependencies = [
  "tradoor-codec",
+ "tradoor-core",
 ]
 
 [[package]]
